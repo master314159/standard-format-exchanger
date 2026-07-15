@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "profile_id": "gbt9704_2012_body_v1",
+  "profile_version": "1.0.1",
+  "name": "GB/T 9704-2012 正文格式（WPS 兼容）",
+  "readonly": true,
+  "basis": "GB/T 9704-2012《党政机关公文格式》",
+  "supported_document_types": ["通知", "请示", "报告", "函", "纪要", "通用材料"],
+  "page": {
+    "width_mm": 210,
+    "height_mm": 297,
+    "margin_top_mm": 37,
+    "margin_bottom_mm": 35,
+    "margin_left_mm": 28,
+    "margin_right_mm": 26,
+    "lines_per_page": 22,
+    "chars_per_line": 28,
+    "line_pitch_twips": 578
+  },
+  "fonts": {
+    "title": {
+      "family": "方正小标宋简体",
+      "fallback": "SimSun",
+      "asset": "GongwenAssistantSerif-SemiBold.ttf",
+      "embedded_family": "公文助手小标宋替代",
+      "axes": {},
+      "standard_name": "二号小标宋类；优先方正小标宋",
+      "installed_candidates": [
+        "方正公文小标宋",
+        "方正小标宋_GBK",
+        "方正小标宋体",
+        "FZXiaoBiaoSong-B05S",
+        "FZXBSJW--GB1-0"
+      ]
+    },
+    "body": {
+      "family": "仿宋_GB2312",
+      "fallback": "FangSong",
+      "asset": "ZhuqueFangsong-Regular.ttf",
+      "embedded_family": "公文助手仿宋替代",
+      "standard_name": "三号仿宋；优先仿宋_GB2312/方正公文仿宋",
+      "installed_candidates": [
+        "FangSong_GB2312",
+        "方正公文仿宋",
+        "方正仿宋_GBK",
+        "方正仿宋简体",
+        "FZFangSong-Z02",
+        "FangSong",
+        "仿宋"
+      ]
+    },
+    "hei": {
+      "family": "黑体",
+      "fallback": "SimHei",
+      "asset": "SourceHanSansSC-Medium.otf",
+      "embedded_family": "公文助手黑体替代",
+      "standard_name": "三号黑体",
+      "installed_candidates": ["SimHei", "方正公文黑体", "方正黑体_GBK"]
+    },
+    "kai": {
+      "family": "楷体_GB2312",
+      "fallback": "KaiTi",
+      "asset": "LXGWWenKaiGB-Regular.ttf",
+      "embedded_family": "公文助手楷体替代",
+      "standard_name": "三号楷体；优先楷体_GB2312/方正公文楷体",
+      "installed_candidates": [
+        "KaiTi_GB2312",
+        "方正公文楷体",
+        "方正楷体_GBK",
+        "KaiTi",
+        "楷体"
+      ]
+    },
+    "page_number": {
+      "family": "宋体",
+      "fallback": "SimSun",
+      "asset": "SourceHanSerifSC-SemiBold.otf",
+      "embedded_family": "公文助手页码宋体替代",
+      "standard_name": "四号半角宋体页码",
+      "installed_candidates": ["SimSun"]
+    }
+  },
+  "styles": {
+    "title": {"font_role": "title", "size_pt": 22, "alignment": "center", "line_spacing_pt": 28.95},
+    "recipient": {"font_role": "body", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95},
+    "body": {"font_role": "body", "size_pt": 16, "alignment": "justify", "first_line_chars": 2, "line_spacing_pt": 28.95},
+    "heading_1": {"font_role": "hei", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95},
+    "heading_2": {"font_role": "kai", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95},
+    "heading_3": {"font_role": "body", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95, "bold": true},
+    "heading_4": {"font_role": "body", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95, "bold": true},
+    "attachment": {"font_role": "body", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95},
+    "signature": {"font_role": "body", "size_pt": 16, "alignment": "right", "right_indent_chars": 2, "line_spacing_pt": 28.95},
+    "date": {"font_role": "body", "size_pt": 16, "alignment": "right", "right_indent_chars": 4, "line_spacing_pt": 28.95},
+    "other": {"font_role": "body", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95}
+  },
+  "numbering": {
+    "heading_1": "一、",
+    "heading_2": "（一）",
+    "heading_3": "1.",
+    "heading_4": "（1）"
+  },
+  "normalization": {
+    "dates": true,
+    "heading_punctuation": true,
+    "chinese_punctuation": true
+  },
+  "protection": {
+    "tables": true,
+    "drawings": true,
+    "textboxes": true,
+    "footnotes": true,
+    "endnotes": true,
+    "complex_fields": true,
+    "revisions": true,
+    "comments": true
+  }
+}

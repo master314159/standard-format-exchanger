@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import { webcrypto } from "node:crypto";
+import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
+import JSZip from "jszip";
+
+const window = { crypto: webcrypto };
+const context = vm.createContext({ window, globalThis: window, crypto: webcrypto, DOMParser, XMLSerializer, JSZip, Blob, ArrayBuffer, Uint8Array, TextEncoder, TextDecoder, atob, btoa, console, Set });
+vm.runInContext(fs.readFileSync(new URL("../src/engine.js", import.meta.url), "utf8"), context);
+const test = window.GongwenEngine._test;
+
+assert.equal(test.templateRole("一级标题：使用黑体三号字。"), "heading_1");
+assert.equal(test.templateRole("正文内容应使用仿宋_GB2312三号字。"), "body");
+assert.equal(test.fontName({ family: "FZKai-Z03S", displayFamily: "方正楷体_GB2312" }), "方正楷体_GB2312");
+assert.equal(test.exactTemplateFontRole("仿宋_GB2312", {
+  body: { family: "FZFangSong-Z02", displayFamily: "FZFangSong-Z02" },
+  template_fangsong_gb2312: { family: "FangSong_GB2312", displayFamily: "仿宋_GB2312" }
+}), "template_fangsong_gb2312");
+assert.equal(test.exactTemplateFontRole("仿宋_GB2312", {
+  body: { family: "FZFangSong-Z02", displayFamily: "FZFangSong-Z02" }
+}), "");
+assert.equal(test.exactTemplateFontRole("黑体", {
+  hei: { family: "SimHei", displayFamily: "SimHei" }
+}), "hei");
+assert.equal(test.detectRole("培训市场洞察报告", 0, 20).role, "title");
+assert.equal(test.detectRole("基于成飞对外培训业务的五看三定分析", 1, 20).role, "subtitle");
+assert.equal(test.detectRole("第一部分 市场洞察", 2, 20).role, "heading_1");
+assert.equal(test.detectRole("第一节 总体情况", 3, 20).role, "heading_2");
+assert.equal(test.detectRole("资料来源", 18, 20).role, "heading_1");
+assert.equal(test.detectRole("一、工作安排", 3, 20).role, "heading_1");
+assert.equal(test.detectRole("（一）总体要求", 4, 20).role, "heading_2");
+assert.equal(test.detectRole("1. 主要任务", 5, 20).role, "heading_3");
+assert.equal(test.detectRole("1. 这是正文列表内容，包含完整句子和句号，不应被程序误加粗。", 5, 20).role, "body");
+assert.equal(test.detectRole("（1）这是另一条正文说明；同样不属于四级标题。", 6, 20).role, "body");
+assert.equal(test.detectDocumentType("年度工作报告.docx", []).type, "报告");
+assert.equal(test.sha256Fallback(new TextEncoder().encode("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+const conflictingBoldXml = new DOMParser().parseFromString('<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:rPr><w:b w:val="0"/><w:bCs w:val="true"/></w:rPr><w:t>正文</w:t></w:r>', 'application/xml');
+assert.equal(test.explicitRunBold(conflictingBoldXml.documentElement), false);
+
+const primary = { coverageRanges: [[65, 66]] };
+const fallback = { coverageRanges: [[0x4e2d, 0x4e2d]] };
+const segmented = test.segmentText("A中▪B", primary, fallback);
+assert.deepEqual(JSON.parse(JSON.stringify(segmented.segments)), [
+  { kind: "primary", text: "A" },
+  { kind: "fallback", text: "中" },
+  { kind: "unavailable", text: "▪" },
+  { kind: "primary", text: "B" }
+]);
+assert.deepEqual(Array.from(segmented.missing), ["▪"]);
+
+const input = Uint8Array.from({ length: 40 }, (_, index) => index);
+const output = test.obfuscateFont(input, "00112233-4455-6677-8899-aabbccddeeff");
+assert.notDeepEqual(Array.from(output.slice(0, 32)), Array.from(input.slice(0, 32)));
+assert.deepEqual(Array.from(output.slice(32)), Array.from(input.slice(32)));
+
+// Simulate a file:// office-network browser where Web Crypto and
+// File.arrayBuffer are unavailable.  The pure-JS digest and FileReader path
+// must still allow the embedded font bundle to be validated and loaded.
+const legacyWindow = {};
+class LegacyFileReader {
+  readAsArrayBuffer(file) { this.result = file.payload; this.onload(); }
+}
+const legacyContext = vm.createContext({ window: legacyWindow, globalThis: legacyWindow, DOMParser, XMLSerializer, JSZip, Blob, ArrayBuffer, Uint8Array, TextEncoder, TextDecoder, atob, btoa, console, Set, Promise, FileReader: LegacyFileReader });
+vm.runInContext(fs.readFileSync(new URL("../src/engine.js", import.meta.url), "utf8"), legacyContext);
+const legacyTest = legacyWindow.GongwenEngine._test;
+const legacyFontBytes = await legacyTest.loadFontBytes({ family: "Legacy Test", base64: "YWJj", sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" });
+assert.deepEqual(Array.from(legacyFontBytes), [97, 98, 99]);
+const legacyFileBuffer = await legacyTest.fileToArrayBuffer({ payload: Uint8Array.from([1, 2, 3]).buffer });
+assert.deepEqual(Array.from(new Uint8Array(legacyFileBuffer)), [1, 2, 3]);
+
+console.log("static web engine tests passed");

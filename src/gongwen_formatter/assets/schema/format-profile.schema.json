@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/gongwen-formatter/format-profile-v2.schema.json",
+  "title": "FormatProfile",
+  "type": "object",
+  "required": ["schema_version", "profile_id", "profile_version", "name", "page", "fonts", "styles"],
+  "properties": {
+    "schema_version": {"enum": [1, 2]},
+    "profile_id": {"type": "string", "minLength": 1},
+    "profile_version": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "minLength": 1},
+    "readonly": {"type": "boolean"},
+    "basis": {"type": "string"},
+    "page": {"type": "object"},
+    "fonts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["family", "fallback"],
+        "properties": {
+          "family": {"type": "string", "minLength": 1},
+          "fallback": {"type": "string", "minLength": 1},
+          "asset": {"type": "string"},
+          "embedded_family": {"type": "string"},
+          "standard_name": {"type": "string"},
+          "embedding_mode": {"enum": ["none", "subset", "full"]},
+          "required": {"type": "boolean"},
+          "editable_required": {"type": "boolean"},
+          "expected_charset": {"enum": ["", "GBK"]},
+          "licensed": {"type": "boolean"},
+          "fallback_role": {"type": "string"},
+          "axes": {
+            "type": "object",
+            "propertyNames": {"pattern": "^[A-Za-z0-9]{4}$"},
+            "additionalProperties": {"type": "number"}
+          },
+          "installed_candidates": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "styles": {"type": "object", "minProperties": 1},
+    "numbering": {"type": "object"},
+    "normalization": {"type": "object"},
+    "protection": {"type": "object"},
+    "template_source": {
+      "type": "object",
+      "properties": {
+        "kind": {"enum": ["standard_docx_sample"]},
+        "source_name": {"type": "string"},
+        "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "roles": {"type": "object"},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "tables": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "body_font_role": {"type": "string", "minLength": 1},
+        "header_font_role": {"type": "string", "minLength": 1},
+        "body_size_pt": {"type": "number", "minimum": 5, "maximum": 30},
+        "header_size_pt": {"type": "number", "minimum": 5, "maximum": 30},
+        "minimum_size_pt": {"type": "number", "minimum": 5, "maximum": 30},
+        "line_spacing_pt": {"type": "number", "minimum": 5, "maximum": 30},
+        "header_bold": {"type": "boolean"},
+        "repeat_header": {"type": "boolean"},
+        "preserve_single_cell": {"type": "boolean"},
+        "dense_column_threshold": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "dense_cell_chars": {"type": "integer", "minimum": 1, "maximum": 1000}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

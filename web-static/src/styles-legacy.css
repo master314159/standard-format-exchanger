@@ -1,0 +1,15 @@
+/* Functional layout fallbacks for IE 11 / old Edge used in isolated offices. */
+.shell { max-width: 1180px; margin: 0 auto; padding: 28px 20px; }
+.hero:after, .workspace:after, .section-heading:after, .action-bar:after, .queue-item:after { content: ""; display: table; clear: both; }
+.workspace { display: block; }
+.drop-zone { box-sizing: border-box; float: left; width: 67%; min-height: 330px; background: #fff; border: 2px dashed #aab9ce; }
+.side-panel { box-sizing: border-box; float: right; width: 31%; background: #fff; border: 1px solid #dce4ee; }
+.queue-card, .action-bar { clear: both; background: #fff; border: 1px solid #dce4ee; }
+.primary { background: #2056a6; color: #fff; }
+.secondary { background: #edf3fc; color: #153d77; }
+.error { color: #b42318; }
+.ok { color: #167653; }
+.warn { color: #a15c07; }
+.template-actions { margin-top: 10px; }
+.template-actions button { margin-right: 5px; margin-bottom: 5px; }
+@media screen and (max-width: 760px) { .drop-zone, .side-panel { float: none; width: 100%; margin-bottom: 16px; } }

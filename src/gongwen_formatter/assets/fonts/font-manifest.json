@@ -1,0 +1,27 @@
+﻿[
+    {
+        "file":  "GongwenAssistantSerif-SemiBold.ttf",
+        "sha256":  "e2526a56333bcea534564b578aab80d6f09c0e1e5085e2d7672499b3fd1b403f",
+        "bytes":  14854368
+    },
+    {
+        "file":  "LXGWWenKaiGB-Regular.ttf",
+        "sha256":  "295568c131648062107543aa159c97dd49564be791136c2abf74cad83eba3f7f",
+        "bytes":  25819540
+    },
+    {
+        "file":  "SourceHanSansSC-Medium.otf",
+        "sha256":  "1df61d31687d04fd2f928a3bb6ca6cd61f0e988cc267cf317f32406edbb49f70",
+        "bytes":  16546328
+    },
+    {
+        "file":  "SourceHanSerifSC-SemiBold.otf",
+        "sha256":  "faf16caeaf207e1926e01af8d9f1a8e71b0e9d8f51bf3b5d9a78f9f30e7e3e31",
+        "bytes":  24700532
+    },
+    {
+        "file":  "ZhuqueFangsong-Regular.ttf",
+        "sha256":  "558c62730844fe54ba220146ed62f859d4e2880188d92d985f8921c6e3743bc4",
+        "bytes":  8824084
+    }
+]

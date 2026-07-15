@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>离线公文格式整理器｜静态网页版</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles-legacy.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">完全离线 · 文件不上传</p>
+        <h1>公文格式整理器</h1>
+        <p class="subtitle">把 DOCX 拖入这里，在浏览器本机完成分析、规范排版、字体嵌入和报告生成。</p>
+      </div>
+      <div class="privacy-card" aria-label="隐私说明">
+        <span class="privacy-dot"></span>
+        <div><strong>本地处理</strong><small>网络访问已禁用</small></div>
+      </div>
+    </header>
+
+    <section class="workspace">
+      <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="选择或拖入 DOCX 文件">
+        <input id="fileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple hidden>
+        <div class="drop-icon">文</div>
+        <h2>拖入一个或多个 DOCX</h2>
+        <p>或点击选择文件；永不覆盖原件。Word 2003/旧版 IE 环境请优先点击选择文件。</p>
+        <button id="chooseButton" class="secondary" type="button">选择文件</button>
+      </div>
+
+      <aside class="side-panel">
+        <div class="panel-block">
+          <span class="label">格式方案</span>
+          <strong>GB/T 9704-2012—内置授权字体版</strong>
+          <small>标题、正文、一级标题、二级标题及缺字备用字体均随页面内置；四级标题同步生成大纲层级</small>
+        </div>
+        <div class="panel-block">
+          <span class="label">标准样稿模板</span>
+          <input id="templateInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+          <div id="templateStatus" class="status-line pending">当前使用内置国标方案</div>
+          <div class="template-actions">
+            <button id="templateButton" class="secondary" type="button">导入标准说明 DOCX</button>
+            <button id="templateClearButton" class="text-button" type="button" hidden>恢复内置方案</button>
+          </div>
+        </div>
+        <div class="panel-block">
+          <span class="label">字体状态</span>
+          <div id="fontStatus" class="status-line pending">正在检查内置字体…</div>
+        </div>
+        <div class="panel-block">
+          <span class="label">办公网兼容状态</span>
+          <div id="compatibilityStatus" class="status-line pending">正在检查本地文件处理能力…</div>
+        </div>
+        <div class="panel-block compact">
+          <span class="label">静态版保护范围</span>
+          <small>图片、文本框、域、页眉页脚、批注、修订和复杂表格保留原样；报告会说明跳过位置。</small>
+        </div>
+      </aside>
+    </section>
+
+    <section class="queue-card" aria-live="polite">
+      <div class="section-heading">
+        <div><p class="eyebrow">处理队列</p><h2>待整理文件</h2></div>
+        <button id="clearButton" class="text-button" type="button" disabled>清空</button>
+      </div>
+      <div id="emptyState" class="empty-state">尚未添加文件</div>
+      <div id="queue" class="queue" hidden></div>
+    </section>
+
+    <section class="action-bar">
+      <div id="summaryText">添加文件后即可开始</div>
+      <button id="startButton" class="primary" type="button" disabled>开始整理</button>
+    </section>
+
+    <section id="resultsCard" class="queue-card results-card" hidden>
+      <div class="section-heading">
+        <div><p class="eyebrow">处理结果</p><h2>规范副本与报告</h2></div>
+        <button id="downloadAllButton" class="secondary" type="button" hidden>下载批量结果包</button>
+      </div>
+      <div id="results" class="results"></div>
+    </section>
+  </main>
+
+  <footer>静态网页版 v1.2.0 · 支持标准样稿模板 · 支持 IE 11、旧版 Edge 和当前浏览器</footer>
+  <script src="compat-bootstrap.js"></script>
+  <script src="vendor/promise-polyfill.min.js"></script>
+  <script src="vendor/jszip.min.js"></script>
+  <script src="private-fonts.js"></script>
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

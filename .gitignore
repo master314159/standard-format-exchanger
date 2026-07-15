@@ -1,0 +1,10 @@
+.build/
+dist/
+dist-web/
+qa/
+data/
+manual-test/
+__pycache__/
+*.py[cod]
+web-static/node_modules/
+web-static/private-fonts.js
