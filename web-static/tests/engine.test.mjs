@@ -36,6 +36,8 @@ assert.equal(test.detectRole("1. 主要任务", 5, 20).role, "heading_3");
 assert.equal(test.detectRole("1、一级内容", 2, 20, null, { arabicTop: true }).role, "heading_1");
 assert.equal(test.detectRole("3.2 二级内容", 3, 20, null, { arabicTop: true }).role, "heading_2");
 assert.equal(test.detectRole("3.2.1 三级内容", 4, 20, null, { arabicTop: true }).role, "heading_3");
+const explicitHeadingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>1、显式二级标题</w:t></w:r></w:p>', 'application/xml');
+assert.equal(test.detectRole("1、显式二级标题", 2, 20, explicitHeadingXml.documentElement, { arabicTop: true }).role, "heading_2");
 assert.equal(test.detectRole("1. 这是正文列表内容，包含完整句子和句号，不应被程序误加粗。", 5, 20).role, "body");
 assert.equal(test.detectRole("（1）这是另一条正文说明；同样不属于四级标题。", 6, 20).role, "body");
 assert.equal(test.detectDocumentType("年度工作报告.docx", []).type, "报告");
@@ -44,6 +46,16 @@ const conflictingBoldXml = new DOMParser().parseFromString('<w:r xmlns:w="http:/
 assert.equal(test.explicitRunBold(conflictingBoldXml.documentElement), false);
 const headingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>3.2 二级内容</w:t></w:r></w:p>', 'application/xml');
 assert.equal(test.normalizeSimpleParagraph(headingXml.documentElement, "heading_2").newText, "（二）二级内容");
+const revisionXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>正文</w:t></w:r><w:hyperlink><w:r><w:t>链接</w:t></w:r></w:hyperlink><w:ins><w:hyperlink><w:r><w:t>新增</w:t></w:r></w:hyperlink></w:ins><w:del><w:r><w:t>删除</w:t></w:r></w:del><w:moveFrom><w:r><w:t>移出</w:t></w:r></w:moveFrom><w:moveTo><w:r><w:t>移入</w:t></w:r></w:moveTo></w:p>', 'application/xml');
+assert.equal(test.visibleText(revisionXml.documentElement), "正文链接新增移入");
+assert.equal(test.containsLongTechnicalToken("访问 https://internal.example.test/departments/training/report?id=2026 查看详情"), true);
+assert.equal(test.containsLongTechnicalToken("路径 C:\\department\\training\\report 与邮箱 training-office@example.test 请保留"), true);
+assert.equal(test.containsLongTechnicalToken("普通中文短句"), false);
+const paginationXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>一级标题</w:t></w:r></w:p>', 'application/xml');
+test.setPaginationControls(paginationXml.documentElement, "heading_1");
+assert.equal(paginationXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "keepNext").length, 1);
+assert.equal(paginationXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "keepLines").length, 1);
+assert.equal(paginationXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "widowControl").length, 1);
 
 const primary = { coverageRanges: [[65, 66]] };
 const fallback = { coverageRanges: [[0x4e2d, 0x4e2d]] };

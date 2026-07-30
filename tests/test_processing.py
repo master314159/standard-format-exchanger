@@ -14,6 +14,7 @@ from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE
 from docx.enum.text import WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.shared import Mm, Pt
 from fontTools.ttLib import TTFont
 from lxml import etree
@@ -180,6 +181,93 @@ class ProcessingTests(unittest.TestCase):
             self.assertTrue(result.success, result.error_message)
             self.assertEqual(before_count, revision_count(result.output_path))
 
+    def test_inline_revision_and_hyperlink_runs_are_formatted_without_flattening(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "修订与链接.docx"
+            document = Document()
+            title = document.add_paragraph("关于开展链接与修订测试工作的通知")
+            title.alignment = 1
+            document.add_paragraph("各部门：")
+            body = document.add_paragraph("正文前缀")
+            hyperlink = OxmlElement("w:hyperlink")
+            hyperlink.set(qn("r:id"), body.part.relate_to("https://example.com/test", RT.HYPERLINK, is_external=True))
+            link_run = OxmlElement("w:r")
+            link_properties = OxmlElement("w:rPr")
+            link_fonts = OxmlElement("w:rFonts")
+            link_fonts.set(qn("w:eastAsia"), "宋体")
+            link_properties.append(link_fonts)
+            link_run.append(link_properties)
+            link_text = OxmlElement("w:t")
+            link_text.text = "链接文字"
+            link_run.append(link_text)
+            hyperlink.append(link_run)
+            body._p.append(hyperlink)
+            revised_run = body.add_run("修订新增文字")
+            body._p.remove(revised_run._r)
+            insertion = OxmlElement("w:ins")
+            insertion.set(qn("w:id"), "92")
+            insertion.set(qn("w:author"), "审阅人")
+            revision_hyperlink = OxmlElement("w:hyperlink")
+            revision_hyperlink.set(
+                qn("r:id"),
+                body.part.relate_to("https://example.com/revised", RT.HYPERLINK, is_external=True),
+            )
+            revision_hyperlink.append(revised_run._r)
+            insertion.append(revision_hyperlink)
+            body._p.append(insertion)
+            document.add_paragraph("示例单位")
+            document.add_paragraph("2026年7月31日")
+            document.save(str(source))
+
+            before_revisions = revision_count(source)
+            result = process_file(source, load_builtin_profile(), stamp="inline-visible-runs")
+
+            self.assertTrue(result.success, result.error_message)
+            self.assertEqual(revision_count(result.output_path), before_revisions)
+            with zipfile.ZipFile(str(result.output_path), "r") as archive:
+                root = etree.fromstring(archive.read("word/document.xml"))
+            hyperlink_fonts = root.xpath(".//w:hyperlink/w:r/w:rPr/w:rFonts/@w:eastAsia", namespaces={"w": W_NS})
+            insertion_fonts = root.xpath(
+                ".//w:ins/w:hyperlink/w:r/w:rPr/w:rFonts/@w:eastAsia",
+                namespaces={"w": W_NS},
+            )
+            self.assertEqual(hyperlink_fonts, ["仿宋_GB2312", "仿宋_GB2312"])
+            self.assertEqual(insertion_fonts, ["仿宋_GB2312"])
+            self.assertTrue(root.xpath(".//w:hyperlink[@r:id]", namespaces={"w": W_NS, "r": R_NS}))
+
+    def test_pagination_controls_keep_headings_and_signature_blocks_together(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "分页控制.docx")
+            result = process_file(source, load_builtin_profile(), stamp="pagination-controls")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            for index in (0, 1, 3, 4, 5, 6, 7, 8):
+                self.assertTrue(output.paragraphs[index].paragraph_format.keep_with_next, index)
+                self.assertTrue(output.paragraphs[index].paragraph_format.keep_together, index)
+                self.assertTrue(output.paragraphs[index].paragraph_format.widow_control, index)
+            self.assertFalse(output.paragraphs[2].paragraph_format.keep_with_next)
+            self.assertFalse(output.paragraphs[2].paragraph_format.keep_together)
+            self.assertTrue(output.paragraphs[2].paragraph_format.widow_control)
+            self.assertFalse(output.paragraphs[9].paragraph_format.keep_with_next)
+            self.assertTrue(output.paragraphs[9].paragraph_format.keep_together)
+
+    def test_long_technical_tokens_use_left_alignment_without_text_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "长技术标识.docx", with_table=False)
+            document = Document(str(source))
+            token = "https://intranet.example/department/project/report?id=20260731,keep=true"
+            document.paragraphs[2].text = "请核对网址 " + token + "，内容不得修改。"
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="technical-token")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            self.assertEqual(output.paragraphs[2].alignment, 0)
+            self.assertIn(token, output.paragraphs[2].text)
+            self.assertTrue(any(item.code == "technical_token_left_aligned" for item in result.findings))
+
     def test_metadata_clean_option(self):
         with tempfile.TemporaryDirectory() as temp:
             source = make_sample_docx(Path(temp) / "属性.docx")
@@ -320,6 +408,37 @@ class ProcessingTests(unittest.TestCase):
             self.assertEqual(output.tables[1].cell(0, 0).paragraphs[0].runs[0].font.name, "Courier New")
             self.assertTrue(any(item.code == "table_formatted" and item.applied for item in result.findings))
             self.assertTrue(any(item.code == "table_layout_preserved" for item in result.findings))
+
+    def test_directly_nested_table_is_preserved_while_later_data_table_is_formatted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "嵌套表格.docx", with_table=False)
+            document = Document(str(source))
+            outer = document.add_table(rows=2, cols=2)
+            outer.cell(0, 0).text = "布局容器"
+            inner = outer.cell(0, 1).add_table(rows=1, cols=2)
+            inner.cell(0, 0).text = "嵌套"
+            inner.cell(0, 1).text = "保持"
+            outer.cell(0, 0).paragraphs[0].runs[0].font.name = "Courier New"
+            floating = OxmlElement("w:tblpPr")
+            floating.set(qn("w:tblpX"), "321")
+            outer._tbl.tblPr.append(floating)
+            ordinary = document.add_table(rows=3, cols=3)
+            for row_index, row in enumerate(ordinary.rows):
+                for column_index, cell in enumerate(row.cells):
+                    cell.text = "数据%d-%d" % (row_index + 1, column_index + 1)
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="nested-table")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            preserved, formatted = output.tables
+            self.assertIsNotNone(preserved._tbl.tblPr.find(qn("w:tblpPr")))
+            self.assertEqual(preserved.cell(0, 0).paragraphs[0].runs[0].font.name, "Courier New")
+            self.assertEqual(preserved.cell(0, 1).tables[0].cell(0, 1).text, "保持")
+            self.assertEqual(formatted._tbl.tblPr.find(qn("w:jc")).get(qn("w:val")), "center")
+            self.assertTrue(any(item.code == "table_complex_preserved" for item in result.findings))
+            self.assertTrue(any(item.code == "table_formatted" and item.applied for item in result.findings))
 
     def test_oversized_tables_fit_their_actual_section_and_release_no_wrap(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -7,6 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from helpers import make_sample_docx
@@ -17,6 +19,41 @@ from gongwen_formatter.profile import load_builtin_profile
 
 
 class AnalyzerNormalizerTests(unittest.TestCase):
+    def test_visible_inline_revision_text_participates_in_analysis(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "inline-revision.docx"
+            document = Document()
+            paragraph = document.add_paragraph()
+            run = paragraph.add_run("关于开展修订内容测试工作的通知")
+            paragraph._p.remove(run._r)
+            insertion = OxmlElement("w:ins")
+            insertion.set(qn("w:id"), "1")
+            insertion.set(qn("w:author"), "测试人员")
+            insertion.append(run._r)
+            paragraph._p.append(insertion)
+            document.add_paragraph("各部门：")
+            document.add_paragraph("正文内容。")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.document_type, DocumentType.NOTICE)
+            self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.TITLE)
+            self.assertIn("关于开展修订内容测试工作的通知", analysis.paragraphs[0].text)
+
+    def test_existing_outline_level_overrides_numbering_shape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "outline-authority.docx"
+            document = Document()
+            document.add_paragraph("1、虽然使用整数序号但样式明确为二级标题", style="Heading 2")
+            document.add_paragraph("正文内容。")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.HEADING_2)
+            self.assertGreaterEqual(analysis.paragraphs[0].confidence, 0.95)
+
     def test_document_type_and_roles(self):
         with tempfile.TemporaryDirectory() as temp:
             path = make_sample_docx(Path(temp) / "sample.docx", "通知")

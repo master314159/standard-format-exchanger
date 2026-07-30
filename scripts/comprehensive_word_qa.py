@@ -20,6 +20,7 @@ from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE, WD_T
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.shared import Cm, Inches, Mm, Pt
 from lxml import etree
 
@@ -451,6 +452,204 @@ def _make_landscape_wide_table(path):
     document.save(str(path))
 
 
+def _make_inline_links_and_revisions(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "关于开展链接与修订兼容测试工作的通知", WD_ALIGN_PARAGRAPH.CENTER)
+    _add_wrong_paragraph(document, "各部门：")
+    paragraph = document.add_paragraph()
+    paragraph.add_run("　　请访问")
+    hyperlink = OxmlElement("w:hyperlink")
+    hyperlink.set(
+        qn("r:id"),
+        paragraph.part.relate_to(
+            "https://example.com/format?a=1,b=2",
+            RT.HYPERLINK,
+            is_external=True,
+        ),
+    )
+    link_run = OxmlElement("w:r")
+    link_properties = OxmlElement("w:rPr")
+    link_fonts = OxmlElement("w:rFonts")
+    link_fonts.set(qn("w:eastAsia"), "宋体")
+    link_properties.append(link_fonts)
+    link_run.append(link_properties)
+    link_text = OxmlElement("w:t")
+    link_text.text = "办公网格式说明"
+    link_run.append(link_text)
+    hyperlink.append(link_run)
+    paragraph._p.append(hyperlink)
+    paragraph.add_run("，并核对")
+    revised = paragraph.add_run("修订新增的可见文字")
+    paragraph._p.remove(revised._r)
+    insertion = OxmlElement("w:ins")
+    insertion.set(qn("w:id"), "508")
+    insertion.set(qn("w:author"), "回归测试")
+    insertion.append(revised._r)
+    paragraph._p.append(insertion)
+    paragraph.add_run("是否保持链接和修订结构。")
+    _wrong_paragraph_format(paragraph)
+    _add_wrong_paragraph(document, "一、处理原则")
+    _add_wrong_paragraph(document, "　　链接地址不得访问或改写，链接文字和修订新增文字仍应采用正文格式。")
+    _add_wrong_paragraph(document, "网络学院")
+    _add_wrong_paragraph(document, "2026年7月31日")
+    document.save(str(path))
+
+
+def _make_pagination_stress(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "标题与署名分页控制压力测试材料", WD_ALIGN_PARAGRAPH.CENTER)
+    for index in range(1, 18):
+        _add_wrong_paragraph(
+            document,
+            "　　第%d段正文用于把后续标题推近页面底部，检查孤行控制、标题与下一段同页以及跨页重排。" % index,
+        )
+    _add_wrong_paragraph(document, "一、不得孤立的一级标题")
+    _add_wrong_paragraph(document, "（一）不得孤立的二级标题")
+    _add_wrong_paragraph(
+        document,
+        "　　标题至少应与下一段正文保持在同一页，正文段落不得只留下单独首行或末行。",
+    )
+    for index in range(18, 25):
+        _add_wrong_paragraph(
+            document,
+            "　　第%d段继续测试签名与日期能否作为连续落款块排版，不出现日期单独占页。" % index,
+        )
+    _add_wrong_paragraph(document, "网络学院")
+    _add_wrong_paragraph(document, "2026年7月31日")
+    document.save(str(path))
+
+
+def _make_three_section_document(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "多分节页面与页码连续性测试报告", WD_ALIGN_PARAGRAPH.CENTER)
+    _add_wrong_paragraph(document, "　　第一节为纵向正文，后续依次切换到横向附表和纵向结论。")
+
+    landscape = document.add_section(WD_SECTION.NEW_PAGE)
+    landscape.orientation = WD_ORIENT.LANDSCAPE
+    landscape.page_width = Mm(297)
+    landscape.page_height = Mm(210)
+    landscape.top_margin = Mm(16)
+    landscape.bottom_margin = Mm(17)
+    landscape.left_margin = Mm(18)
+    landscape.right_margin = Mm(18)
+    _add_wrong_paragraph(document, "一、横向附表")
+    table = document.add_table(rows=9, cols=8)
+    table.style = "Table Grid"
+    for row_index, row in enumerate(table.rows):
+        for column_index, cell in enumerate(row.cells):
+            cell.text = (
+                "字段%d" % (column_index + 1)
+                if row_index == 0
+                else "第%d行第%d列内容" % (row_index, column_index + 1)
+            )
+            _wrong_paragraph_format(cell.paragraphs[0])
+
+    portrait = document.add_section(WD_SECTION.NEW_PAGE)
+    portrait.orientation = WD_ORIENT.PORTRAIT
+    portrait.page_width = Mm(210)
+    portrait.page_height = Mm(297)
+    portrait.top_margin = Mm(12)
+    portrait.bottom_margin = Mm(12)
+    portrait.left_margin = Mm(12)
+    portrait.right_margin = Mm(12)
+    _add_wrong_paragraph(document, "二、纵向结论")
+    _add_wrong_paragraph(document, "　　第三节应恢复所选方案的纵向页面参数，页码仍位于奇偶页外侧。")
+    document.save(str(path))
+
+
+def _make_long_tokens_and_split_runs(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "长链接、路径与分段文字保护测试材料", WD_ALIGN_PARAGRAPH.CENTER)
+    _add_wrong_paragraph(document, "各部门：")
+    paragraph = document.add_paragraph()
+    paragraph.add_run("　　请核对网址 https://intranet.example/")
+    paragraph.add_run("department/project/report?id=20260731,keep=true")
+    paragraph.add_run("、邮箱 qa-team@example.com、路径 C:\\Office\\2026\\标准材料.docx 和编号 A-2026/0731。")
+    _wrong_paragraph_format(paragraph)
+    long_token = "X" * 96
+    _add_wrong_paragraph(
+        document,
+        "　　连续英文标识 %s 用于检查换行和页面边界，不得丢失或截断。" % long_token,
+    )
+    table = document.add_table(rows=3, cols=3)
+    table.style = "Table Grid"
+    values = (
+        ("项目", "地址", "说明"),
+        ("内部系统", "https://intranet.example/very/long/path/without/spaces/2026/07/31", "链接完整"),
+        ("文件", "C:\\Office\\department\\project\\very-long-file-name.docx", "路径完整"),
+    )
+    for row_index, row_values in enumerate(values):
+        for column_index, value in enumerate(row_values):
+            table.cell(row_index, column_index).text = value
+            _wrong_paragraph_format(table.cell(row_index, column_index).paragraphs[0])
+    document.save(str(path))
+
+
+def _make_nested_and_ordinary_tables(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "复杂布局表与普通数据表隔离测试材料", WD_ALIGN_PARAGRAPH.CENTER)
+    _add_wrong_paragraph(document, "　　复杂布局表应保持原样，但不得阻止后续普通数据表继续整理。")
+    outer = document.add_table(rows=2, cols=2)
+    outer.style = "Table Grid"
+    outer.cell(0, 0).text = "布局区域"
+    inner = outer.cell(0, 1).add_table(rows=2, cols=2)
+    inner.cell(0, 0).text = "嵌套"
+    inner.cell(0, 1).text = "对象"
+    inner.cell(1, 0).text = "保持"
+    inner.cell(1, 1).text = "原样"
+    outer.cell(1, 0).text = "说明"
+    outer.cell(1, 1).text = "不得重排嵌套结构"
+
+    _add_wrong_paragraph(document, "一、后续普通数据表")
+    ordinary = document.add_table(rows=4, cols=4)
+    ordinary.style = "Table Grid"
+    for row_index, row in enumerate(ordinary.rows):
+        for column_index, cell in enumerate(row.cells):
+            cell.text = (
+                ("序号", "项目", "责任人", "状态")[column_index]
+                if row_index == 0
+                else ("%d" % row_index, "检查项目%d" % row_index, "人员%d" % row_index, "完成")[column_index]
+            )
+            _wrong_paragraph_format(cell.paragraphs[0])
+    document.save(str(path))
+
+
+def _make_missing_table_widths_and_merges(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "缺失列宽与纵向合并容错测试材料", WD_ALIGN_PARAGRAPH.CENTER)
+    _add_wrong_paragraph(document, "　　旧版Word或WPS转换后的表格可能缺少列宽，程序应继续处理。")
+    _add_wrong_paragraph(document, "一、容错表格")
+    table = document.add_table(rows=7, cols=5)
+    table.style = "Table Grid"
+    headers = ("类别", "序号", "事项", "责任部门", "结果")
+    for column_index, value in enumerate(headers):
+        table.cell(0, column_index).text = value
+    for row_index in range(1, 7):
+        values = ("综合", str(row_index), "检查事项%d" % row_index, "部门%d" % row_index, "通过")
+        for column_index, value in enumerate(values):
+            table.cell(row_index, column_index).text = value
+            _wrong_paragraph_format(table.cell(row_index, column_index).paragraphs[0])
+    table.cell(1, 0).merge(table.cell(3, 0))
+    table.cell(4, 0).merge(table.cell(6, 0))
+    for grid_column in table._tbl.tblGrid.gridCol_lst:
+        grid_column.attrib.pop(qn("w:w"), None)
+    for cell in table._tbl.iter_tcs():
+        width = cell.tcPr.find(qn("w:tcW"))
+        if width is not None:
+            width.set(qn("w:type"), "auto")
+            width.attrib.pop(qn("w:w"), None)
+    for row in table.rows:
+        row.height = Pt(7)
+        row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
+    document.save(str(path))
+
+
 def create_sources(source_dir):
     source_dir.mkdir(parents=True, exist_ok=True)
     creators = (
@@ -463,6 +662,12 @@ def create_sources(source_dir):
         ("07_通用材料_合并单元格.docx", _make_merged_table),
         ("08_通用材料_纵向超宽浮动不换行表格.docx", _make_ultra_wide_portrait_table),
         ("09_通用材料_横向节超宽表格.docx", _make_landscape_wide_table),
+        ("10_通知_超链接与行内修订.docx", _make_inline_links_and_revisions),
+        ("11_通用材料_标题落款分页控制.docx", _make_pagination_stress),
+        ("12_报告_纵横纵三分节与页码.docx", _make_three_section_document),
+        ("13_通用材料_长链接路径与分段运行.docx", _make_long_tokens_and_split_runs),
+        ("14_通用材料_嵌套表与普通表隔离.docx", _make_nested_and_ordinary_tables),
+        ("15_通用材料_缺失列宽与纵向合并.docx", _make_missing_table_widths_and_merges),
     )
     paths = []
     for filename, creator in creators:
@@ -584,6 +789,14 @@ def _audit_tables(document, single_cell_must_remain=False):
         if len(table.rows) == 1 and len(table.columns) == 1 and single_cell_must_remain:
             preserved += 1
             assert table.cell(0, 0).paragraphs[0].runs[0].font.name == "Courier New"
+            continue
+        if table._element.xpath(
+            ".//w:tbl | .//w:drawing | .//w:pict | .//w:txbxContent | "
+            ".//w:fldChar | .//w:instrText | .//w:object | .//w:oleObject | .//w:sdt | "
+            ".//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | "
+            ".//w:commentRangeStart | .//w:commentReference"
+        ):
+            preserved += 1
             continue
         properties = table._tbl.tblPr
         assert properties.find(qn("w:jc")).get(qn("w:val")) == "center"
@@ -715,6 +928,67 @@ def audit_results(sources, results, profile):
             assert table_width > portrait_usable
             assert not table._element.xpath(".//w:noWrap | .//w:tcFitText")
             assert any(item.code == "table_width_fitted" for item in result.findings)
+        elif source.name.startswith("10_"):
+            assert _revision_count(result.output_path) == _revision_count(source) == 1
+            assert _external_relationship_count(result.output_path) == _external_relationship_count(source) == 1
+            with zipfile.ZipFile(str(result.output_path), "r") as archive:
+                root = etree.fromstring(archive.read("word/document.xml"))
+            hyperlink_fonts = root.xpath(".//w:hyperlink/w:r/w:rPr/w:rFonts/@w:eastAsia", namespaces=NS)
+            insertion_fonts = root.xpath(".//w:ins/w:r/w:rPr/w:rFonts/@w:eastAsia", namespaces=NS)
+            assert hyperlink_fonts == ["仿宋_GB2312"]
+            assert insertion_fonts == ["仿宋_GB2312"]
+            visible_text = "".join(
+                root.xpath(
+                    ".//w:body/w:p[3]//w:t[not(ancestor::w:del) and not(ancestor::w:moveFrom)]/text()",
+                    namespaces=NS,
+                )
+            )
+            assert "办公网格式说明" in visible_text
+            assert "修订新增的可见文字" in visible_text
+        elif source.name.startswith("11_"):
+            for index in (0, 18, 19, 28):
+                ppr = output.paragraphs[index]._p.get_or_add_pPr()
+                assert ppr.find(qn("w:keepNext")) is not None
+                assert ppr.find(qn("w:keepLines")) is not None
+                assert ppr.find(qn("w:widowControl")) is not None
+            assert output.paragraphs[1]._p.get_or_add_pPr().find(qn("w:widowControl")) is not None
+            date_keep_next = output.paragraphs[29]._p.get_or_add_pPr().find(qn("w:keepNext"))
+            assert date_keep_next is None or date_keep_next.get(qn("w:val")) in ("0", "false")
+            assert output.paragraphs[29]._p.get_or_add_pPr().find(qn("w:keepLines")) is not None
+        elif source.name.startswith("12_"):
+            assert len(output.sections) == 3
+            assert output.sections[0].orientation != WD_ORIENT.LANDSCAPE
+            assert output.sections[1].orientation == WD_ORIENT.LANDSCAPE
+            assert output.sections[2].orientation != WD_ORIENT.LANDSCAPE
+            assert abs(output.sections[2].top_margin.mm - profile.page.margin_top_mm) < 0.2
+            assert abs(output.sections[2].bottom_margin.mm - profile.page.margin_bottom_mm) < 0.2
+            assert abs(output.sections[2].left_margin.mm - profile.page.margin_left_mm) < 0.2
+            assert abs(output.sections[2].right_margin.mm - profile.page.margin_right_mm) < 0.2
+            assert tables_formatted == 1
+        elif source.name.startswith("13_"):
+            text = "\n".join(paragraph.text for paragraph in output.paragraphs)
+            assert "https://intranet.example/department/project/report?id=20260731,keep=true" in text
+            assert "qa-team@example.com" in text
+            assert "C:\\Office\\2026\\标准材料.docx" in text
+            assert "X" * 96 in text
+            assert output.paragraphs[2].alignment == WD_ALIGN_PARAGRAPH.LEFT
+            assert output.paragraphs[3].alignment == WD_ALIGN_PARAGRAPH.LEFT
+            assert tables_formatted == 1
+            assert "https://intranet.example/very/long/path/without/spaces/2026/07/31" in output.tables[0].cell(1, 1).text
+            assert any(item.code == "technical_token_left_aligned" for item in result.findings)
+        elif source.name.startswith("14_"):
+            assert tables_formatted == 1
+            assert tables_preserved == 1
+            assert output.tables[0].cell(0, 1).tables[0].cell(1, 1).text == "原样"
+            assert output.tables[1].cell(3, 3).text == "完成"
+            assert any(item.code == "table_complex_preserved" for item in result.findings)
+            assert any(item.code == "table_formatted" for item in result.findings)
+        elif source.name.startswith("15_"):
+            assert tables_formatted == 1
+            table = output.tables[0]
+            assert all(int(column.get(qn("w:w"))) > 0 for column in table._tbl.tblGrid.gridCol_lst)
+            assert len(table._element.xpath(".//w:vMerge")) >= 2
+            assert not table._element.xpath(".//w:trHeight[@w:hRule='exact']")
 
         with zipfile.ZipFile(str(result.output_path), "r") as archive:
             font_table = archive.read("word/fontTable.xml").decode("utf-8")
@@ -749,14 +1023,14 @@ def audit_results(sources, results, profile):
 
 
 def main():
-    root = Path("qa/comprehensive-v1.6.8")
+    root = Path("qa/comprehensive-v1.6.9")
     source_dir = root / "sources"
     sources = create_sources(source_dir)
     source_hashes = {path: sha256_file(path) for path in sources}
     profile = load_builtin_profile()
     # Use a dedicated final-gate directory so repeated development runs never
     # cause the renderer to pick an older collision-suffixed output.
-    stamp = "comprehensive-final-v168"
+    stamp = "comprehensive-final-v169"
     results = process_batch(sources, profile, stamp=stamp)
     for source, before_hash in source_hashes.items():
         assert sha256_file(source) == before_hash

@@ -49,6 +49,31 @@ def _paragraph_has(paragraph, xpath):
     return bool(paragraph._p.xpath(xpath))
 
 
+def paragraph_visible_text(paragraph):
+    """Return visible paragraph text, including hyperlinks and inline insertions.
+
+    python-docx 1.1 does not expose text nested in ``w:hyperlink`` or
+    ``w:ins`` through ``Paragraph.text``.  Treating those paragraphs as empty
+    caused otherwise ordinary visible content to miss role analysis and
+    formatting.  Deleted/moved-from text remains deliberately excluded.
+    """
+
+    parts = []
+    nodes = paragraph._p.xpath(
+        ".//w:t[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
+        " | .//w:tab[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
+        " | .//w:br[not(ancestor::w:del) and not(ancestor::w:moveFrom)]"
+    )
+    for node in nodes:
+        if node.tag.endswith("}t"):
+            parts.append(node.text or "")
+        elif node.tag.endswith("}tab"):
+            parts.append("\t")
+        else:
+            parts.append("\n")
+    return "".join(parts)
+
+
 def paragraph_protection(paragraph):
     reasons = []
     checks = (
@@ -65,12 +90,16 @@ def paragraph_protection(paragraph):
 
 
 def _visible_paragraphs(document):
-    return [(index, paragraph) for index, paragraph in enumerate(document.paragraphs) if paragraph.text.strip()]
+    return [
+        (index, paragraph)
+        for index, paragraph in enumerate(document.paragraphs)
+        if paragraph_visible_text(paragraph).strip()
+    ]
 
 
 def detect_document_type(document):
     visible = _visible_paragraphs(document)
-    candidate = " ".join(paragraph.text.strip() for _, paragraph in visible[:3])
+    candidate = " ".join(paragraph_visible_text(paragraph).strip() for _, paragraph in visible[:3])
     for doc_type, keywords in TYPE_KEYWORDS:
         for keyword in keywords:
             if keyword in candidate:
@@ -79,7 +108,7 @@ def detect_document_type(document):
 
 
 def _title_score(paragraph, visible_rank, document_type):
-    text = paragraph.text.strip()
+    text = paragraph_visible_text(paragraph).strip()
     score = 0.0
     if visible_rank == 0:
         score += 0.48
@@ -185,14 +214,25 @@ def analyze_document(path, inspection=None):
     path = Path(path).resolve()
     document = Document(str(path))
     doc_type, type_confidence = detect_document_type(document)
-    visible_indices = [index for index, paragraph in enumerate(document.paragraphs) if paragraph.text.strip()]
+    visible_indices = [
+        index
+        for index, paragraph in enumerate(document.paragraphs)
+        if paragraph_visible_text(paragraph).strip()
+    ]
     visible_rank = {index: rank for rank, index in enumerate(visible_indices)}
-    first_visible_text = document.paragraphs[visible_indices[0]].text.strip() if visible_indices else ""
+    first_visible_text = (
+        paragraph_visible_text(document.paragraphs[visible_indices[0]]).strip()
+        if visible_indices
+        else ""
+    )
     first_markdown = MARKDOWN_HEADING_RE.match(first_visible_text)
     markdown_document_title = bool(first_markdown and len(first_markdown.group(1)) == 1)
     last_nonempty = visible_indices[-1] if visible_indices else -1
     result = DocumentAnalysis(path, doc_type, type_confidence)
-    visible_texts = [document.paragraphs[index].text.strip() for index in visible_indices]
+    visible_texts = [
+        paragraph_visible_text(document.paragraphs[index]).strip()
+        for index in visible_indices
+    ]
     has_decimal_hierarchy = any(
         DECIMAL_HEADING_RE.match(text) and _looks_like_heading_text(text, 100)
         for text in visible_texts
@@ -214,11 +254,11 @@ def analyze_document(path, inspection=None):
 
     date_indices = set()
     for index, paragraph in enumerate(document.paragraphs):
-        if DATE_RE.match(paragraph.text.strip()) and index >= max(0, last_nonempty - 6):
+        if DATE_RE.match(paragraph_visible_text(paragraph).strip()) and index >= max(0, last_nonempty - 6):
             date_indices.add(index)
 
     for index, paragraph in enumerate(document.paragraphs):
-        text = paragraph.text.strip()
+        text = paragraph_visible_text(paragraph).strip()
         if not text:
             result.paragraphs.append(ParagraphAnalysis(index, ParagraphRole.OTHER, 0.99, text))
             continue
@@ -250,6 +290,12 @@ def analyze_document(path, inspection=None):
                     ParagraphRole.HEADING_4,
                 )[heading_level - 1]
                 confidence = 0.97
+        elif existing_outline_role is not None and len(text) <= 200:
+            # A real Word/WPS outline level is stronger evidence than the
+            # paragraph's visible numbering.  This also prevents a level-two
+            # heading whose text starts with "1、" from being promoted to
+            # level one merely because of its prefix.
+            role, confidence = existing_outline_role, 0.97
         elif SECTION_H2_RE.match(text) and _looks_like_heading_text(text, 100):
             role, confidence = ParagraphRole.HEADING_2, 0.95
         elif SECTION_H1_RE.match(text) and _looks_like_heading_text(text, 100):
@@ -275,8 +321,6 @@ def analyze_document(path, inspection=None):
             confidence = 0.92 if arabic_integer_is_top_level else 0.9
         elif COMMON_H1_RE.match(text):
             role, confidence = ParagraphRole.HEADING_1, 0.9
-        elif existing_outline_role is not None and len(text) <= 200:
-            role, confidence = existing_outline_role, 0.97
         elif _looks_like_recipient(text, rank):
             role, confidence = ParagraphRole.RECIPIENT, 0.9
         else:
@@ -284,7 +328,7 @@ def analyze_document(path, inspection=None):
             first_role = result.paragraphs[visible_indices[0]].role if result.paragraphs and visible_indices else None
             next_text = ""
             if rank + 1 < len(visible_indices):
-                next_text = document.paragraphs[visible_indices[rank + 1]].text.strip()
+                next_text = paragraph_visible_text(document.paragraphs[visible_indices[rank + 1]]).strip()
             if _looks_like_subtitle(paragraph, text, rank, first_role, next_text):
                 role, confidence = ParagraphRole.SUBTITLE, 0.9
             elif title_score >= 0.65:

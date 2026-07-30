@@ -12,7 +12,7 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt, RGBColor
 from docx.text.run import Run
 
-from .analyzer import short_excerpt
+from .analyzer import paragraph_visible_text, short_excerpt
 from .models import DocumentType, Finding, ParagraphRole, Severity
 from .normalizer import normalize_text, paragraph_is_simple_for_text_change, replace_text_preserving_runs
 
@@ -52,6 +52,12 @@ OUTLINE_LEVELS = {
     ParagraphRole.HEADING_3: 2,
     ParagraphRole.HEADING_4: 3,
 }
+
+TECHNICAL_TOKEN_RE = re.compile(
+    r"(?:https?://|www\.|[A-Za-z]:\\|\\\\|[\w.+-]+@)\S+"
+    r"|[A-Za-z0-9_./\\:?=&,%+-]{32,}",
+    re.IGNORECASE,
+)
 
 
 def _set_rfonts(rpr, family, fallback):
@@ -110,10 +116,20 @@ def _coverage_segments(text, primary_codepoints, fallback_codepoints):
     return segments, unavailable
 
 
+def _visible_runs(paragraph):
+    """Yield visible text runs without accepting/rejecting revision markup."""
+
+    elements = paragraph._p.xpath(
+        ".//w:r[not(ancestor::w:del) and not(ancestor::w:moveFrom)"
+        " and not(ancestor::w:txbxContent)]"
+    )
+    return [Run(element, paragraph) for element in elements]
+
+
 def _capture_run_properties(paragraph):
     return {
         id(run._r): deepcopy(run._r.rPr) if run._r.rPr is not None else None
-        for run in paragraph.runs
+        for run in _visible_runs(paragraph)
     }
 
 
@@ -150,7 +166,7 @@ def _apply_glyph_fallback(
     replaced = []
     preserved = []
     original_rpr_by_id = original_rpr_by_id or {}
-    for run in list(paragraph.runs):
+    for run in list(_visible_runs(paragraph)):
         if not run.text:
             continue
         segments, unavailable = _coverage_segments(run.text, primary_entry.codepoints, fallback_codepoints)
@@ -266,14 +282,35 @@ def _apply_line_spacing(paragraph_format, rule):
         )
 
 
-def _configure_paragraph_format(paragraph, rule):
+def _configure_paragraph_format(paragraph, rule, role=None):
     paragraph.alignment = ALIGNMENTS[rule.alignment]
     fmt = paragraph.paragraph_format
     fmt.space_before = Pt(rule.space_before_pt)
     fmt.space_after = Pt(rule.space_after_pt)
     _apply_line_spacing(fmt, rule)
-    fmt.keep_with_next = rule is not None and False
+    keep_with_next_roles = {
+        ParagraphRole.TITLE,
+        ParagraphRole.SUBTITLE,
+        ParagraphRole.RECIPIENT,
+        ParagraphRole.HEADING_1,
+        ParagraphRole.HEADING_2,
+        ParagraphRole.HEADING_3,
+        ParagraphRole.HEADING_4,
+        ParagraphRole.ATTACHMENT,
+        ParagraphRole.SIGNATURE,
+    }
+    keep_together_roles = keep_with_next_roles | {ParagraphRole.DATE}
+    fmt.keep_with_next = role in keep_with_next_roles
+    fmt.keep_together = role in keep_together_roles
+    fmt.widow_control = True
     _set_character_indents(paragraph, rule.first_line_chars, rule.left_indent_chars, rule.right_indent_chars)
+
+
+def _contains_long_technical_token(text):
+    tokens = [match.group(0) for match in TECHNICAL_TOKEN_RE.finditer(text or "")]
+    return any(len(token) >= 32 for token in tokens) or (
+        len(tokens) >= 2 and sum(len(token) for token in tokens) >= 36
+    )
 
 
 def _set_outline_level(ppr, level):
@@ -325,6 +362,30 @@ def _ensure_styles(document, profile, font_plan):
         style.paragraph_format.space_before = Pt(rule.space_before_pt)
         style.paragraph_format.space_after = Pt(rule.space_after_pt)
         _apply_line_spacing(style.paragraph_format, rule)
+        style.paragraph_format.keep_with_next = role in {
+            ParagraphRole.TITLE,
+            ParagraphRole.SUBTITLE,
+            ParagraphRole.RECIPIENT,
+            ParagraphRole.HEADING_1,
+            ParagraphRole.HEADING_2,
+            ParagraphRole.HEADING_3,
+            ParagraphRole.HEADING_4,
+            ParagraphRole.ATTACHMENT,
+            ParagraphRole.SIGNATURE,
+        }
+        style.paragraph_format.keep_together = role in {
+            ParagraphRole.TITLE,
+            ParagraphRole.SUBTITLE,
+            ParagraphRole.RECIPIENT,
+            ParagraphRole.HEADING_1,
+            ParagraphRole.HEADING_2,
+            ParagraphRole.HEADING_3,
+            ParagraphRole.HEADING_4,
+            ParagraphRole.ATTACHMENT,
+            ParagraphRole.SIGNATURE,
+            ParagraphRole.DATE,
+        }
+        style.paragraph_format.widow_control = True
         _set_outline_level(style._element.get_or_add_pPr(), OUTLINE_LEVELS.get(role))
     return resolved_styles
 
@@ -480,7 +541,7 @@ def apply_page_numbers(document, profile, font_plan, findings):
 def _table_is_complex(table):
     return bool(
         table._element.xpath(
-            ".//w:tbl//w:tbl | .//w:drawing | .//w:pict | .//w:txbxContent | "
+            ".//w:tbl | .//w:drawing | .//w:pict | .//w:txbxContent | "
             ".//w:fldChar | .//w:instrText | .//w:object | .//w:oleObject | .//w:sdt | "
             ".//w:ins | .//w:del | .//w:moveFrom | .//w:moveTo | "
             ".//w:commentRangeStart | .//w:commentReference"
@@ -780,7 +841,7 @@ def _format_table_paragraph(
     paragraph.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
     paragraph.paragraph_format.line_spacing = Pt(line_spacing_pt)
     _set_character_indents(paragraph, 0, 0, 0)
-    for run in paragraph.runs:
+    for run in _visible_runs(paragraph):
         preserved_bold = run.bold
         preserved_italic = run.italic
         preserved_underline = run.underline
@@ -1007,7 +1068,8 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
 
     for index, paragraph in enumerate(document.paragraphs):
         item = paragraph_map.get(index)
-        if item is None or not paragraph.text.strip():
+        visible_text = paragraph_visible_text(paragraph)
+        if item is None or not visible_text.strip():
             continue
         hard_protected = any(reason in item.reasons for reason in ("图片或绘图", "文本框", "域代码"))
         if hard_protected:
@@ -1021,7 +1083,24 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
             continue
         original_rpr = _capture_run_properties(paragraph)
         paragraph.style = resolved_styles[item.role]
-        _configure_paragraph_format(paragraph, rule)
+        _configure_paragraph_format(paragraph, rule, item.role)
+        if (
+            item.role in (ParagraphRole.BODY, ParagraphRole.OTHER)
+            and rule.alignment == "justify"
+            and _contains_long_technical_token(visible_text)
+        ):
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            findings.append(
+                Finding(
+                    Severity.INFO,
+                    "technical_token_left_aligned",
+                    "段落含较长网址、路径或连续英文标识，为避免两端对齐异常拉伸，已改为左对齐；文字内容保持不变",
+                    index,
+                    short_excerpt(visible_text),
+                    applied=True,
+                    confidence=item.confidence,
+                )
+            )
         outline_level = OUTLINE_LEVELS.get(item.role)
         _set_outline_level(paragraph._p.get_or_add_pPr(), outline_level)
         font_entry = font_plan[rule.font_role]
@@ -1033,7 +1112,7 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
             ParagraphRole.DATE,
             ParagraphRole.OTHER,
         )
-        for run in paragraph.runs:
+        for run in _visible_runs(paragraph):
             preserved_bold = run.bold
             preserved_italic = run.italic
             preserved_underline = run.underline
@@ -1048,7 +1127,7 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
                 "paragraph_formatted",
                 "已按%s角色应用格式" % item.role.value,
                 index,
-                short_excerpt(paragraph.text),
+                short_excerpt(paragraph_visible_text(paragraph)),
                 applied=True,
                 confidence=item.confidence,
             )
@@ -1060,7 +1139,7 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
                     "outline_level_applied",
                     "已设置为大纲 %d 级，可在 Word/WPS 导航窗格和目录中识别" % (outline_level + 1),
                     index,
-                    short_excerpt(paragraph.text),
+                    short_excerpt(paragraph_visible_text(paragraph)),
                     applied=True,
                     confidence=item.confidence,
                 )

@@ -271,7 +271,9 @@
     var values = [];
     var nodes = element.getElementsByTagNameNS(W, "t");
     for (var i = 0; i < nodes.length; i += 1) {
-      if (!hasAncestor(nodes[i], "del", element)) values.push(nodes[i].textContent || "");
+      if (!hasAncestor(nodes[i], "del", element) && !hasAncestor(nodes[i], "moveFrom", element)) {
+        values.push(nodes[i].textContent || "");
+      }
     }
     return values.join("");
   }
@@ -405,6 +407,8 @@
   function detectRole(text, index, total, paragraph, context) {
     var value = text.trim();
     function headingText(maxLength) { return value.replace(/\s+/g, "").length <= maxLength && !/[。！？；;]/.test(value); }
+    var existingRole = existingOutlineRole(paragraph);
+    if (existingRole && value.length <= 200) return { role: existingRole, confidence: 0.97 };
     if (/^第[一二三四五六七八九十百零〇0-9]+节\s*/.test(value) && headingText(100)) return { role: "heading_2", confidence: 0.95 };
     if (/^第[一二三四五六七八九十百零〇0-9]+(?:章|部分|篇)\s*/.test(value) && headingText(100)) return { role: "heading_1", confidence: 0.95 };
     var decimal = value.match(/^(\d{1,3}(?:\.\d{1,3}){1,3})(?:[.．、]|\s+|(?=[^\d.]))\s*/);
@@ -417,8 +421,6 @@
     if (/^\d+(?:[.．、]|\s+)/.test(value) && headingText(80)) return { role: context && context.arabicTop ? "heading_1" : "heading_3", confidence: 0.96 };
     if (/^[（(]\d+[）)]/.test(value) && headingText(60)) return { role: "heading_4", confidence: 0.96 };
     if (/^(?:前言|引言|概述|概况|结语|结论|资料来源|参考资料|附录)$/.test(value)) return { role: "heading_1", confidence: 0.9 };
-    var existingRole = existingOutlineRole(paragraph);
-    if (existingRole && value.length <= 200) return { role: existingRole, confidence: 0.97 };
     if (index === 0 && value.length >= 4 && value.length <= 80) return { role: "title", confidence: 0.9 };
     if (/^附件\s*[:：]/.test(value)) return { role: "attachment", confidence: 0.98 };
     if (/^(?:\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?|[〇○零一二三四五六七八九十]{4}年)/.test(value)) return { role: "date", confidence: 0.95 };
@@ -609,7 +611,7 @@
   function formatRuns(paragraph, font, fallback, size, bold, findings, location) {
     var runs = Array.prototype.slice.call(paragraph.getElementsByTagNameNS(W, "r"));
     runs.forEach(function (run) {
-      if (hasAncestor(run, "del", paragraph)) return;
+      if (hasAncestor(run, "del", paragraph) || hasAncestor(run, "moveFrom", paragraph) || hasAncestor(run, "txbxContent", paragraph)) return;
       var textNodes = directChildren(run, "t");
       var targetBold = bold == null ? explicitRunBold(run) : bold;
       var simple = textNodes.length === 1 && directChildren(run).every(function (node) { return node.localName === "rPr" || node.localName === "t"; });
@@ -668,6 +670,30 @@
     pPr.appendChild(ind);
   }
 
+  function setParagraphBoolean(paragraph, localName, enabled) {
+    var pPr = ensureDirect(paragraph, "pPr", true);
+    removeDirect(pPr, localName);
+    if (enabled) pPr.appendChild(createW(paragraph.ownerDocument, localName));
+  }
+
+  function setPaginationControls(paragraph, role) {
+    var keepNext = ["title", "subtitle", "recipient", "heading_1", "heading_2", "heading_3", "heading_4", "attachment", "signature"].indexOf(role) >= 0;
+    var keepLines = keepNext || role === "date";
+    setParagraphBoolean(paragraph, "keepNext", keepNext);
+    setParagraphBoolean(paragraph, "keepLines", keepLines);
+    setParagraphBoolean(paragraph, "widowControl", true);
+  }
+
+  function containsLongTechnicalToken(text) {
+    var tokens = String(text || "").match(/(?:https?:\/\/|www\.|[A-Za-z]:\\|\\\\|[\w.+-]+@)\S+|[A-Za-z0-9_./\\:?=&,%+-]{20,}/g) || [];
+    var total = 0;
+    for (var index = 0; index < tokens.length; index += 1) {
+      total += tokens[index].length;
+      if (tokens[index].length >= 32) return true;
+    }
+    return tokens.length >= 2 && total >= 36;
+  }
+
   function setOutlineLevel(paragraph, role) {
     var pPr = ensureDirect(paragraph, "pPr", true);
     removeDirect(pPr, "outlineLvl");
@@ -677,9 +703,14 @@
   }
 
   function formatParagraph(paragraph, role, rule, fonts, findings, location) {
-    setParagraphFormat(paragraph, rule);
+    var technicalLeft = (role === "body" || role === "other") && rule.align === "both" && containsLongTechnicalToken(visibleText(paragraph));
+    setParagraphFormat(paragraph, rule, technicalLeft ? "left" : null);
+    setPaginationControls(paragraph, role);
     setOutlineLevel(paragraph, role);
     formatRuns(paragraph, fonts[rule.familyRole], fonts.fallback, rule.size, rule.bold, findings, location);
+    if (technicalLeft) {
+      findings.push(finding("warning", "technical_token_left_aligned", "段落含长网址、邮箱、文件路径或连续英文编号，为避免两端对齐造成异常拉伸，已改为左对齐", location, visibleText(paragraph), true));
+    }
   }
 
   function applyPageGeometry(documentXml, findings, page) {
@@ -1291,7 +1322,7 @@
       findings: findings,
       outputBlob: outputBlob,
       outputName: fileStem(inspection.file.name) + "_已规范.docx",
-      profileName: selectedProfile.name + "（静态网页版 v1.3.4）"
+      profileName: selectedProfile.name + "（静态网页版 v1.3.6）"
     };
     result.templateName = template && template.name ? template.name : "";
     result.changedCount = findings.filter(function (item) { return item.applied; }).length;
@@ -1304,13 +1335,13 @@
   }
 
   global.GongwenEngine = {
-    version: "1.3.4",
+    version: "1.3.6",
     builtInProfiles: Object.keys(BUILTIN_PROFILES).map(function (key) { return { id: BUILTIN_PROFILES[key].id, name: BUILTIN_PROFILES[key].name }; }),
     inspect: inspect,
     inspectTemplate: inspectTemplate,
     process: process,
     reportHtml: reportHtml,
     limits: { sourceBytes: MAX_SOURCE, expandedBytes: MAX_EXPANDED, entries: MAX_ENTRIES },
-    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
+    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, visibleText: visibleText, containsLongTechnicalToken: containsLongTechnicalToken, setPaginationControls: setPaginationControls, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
   };
 })(typeof window !== "undefined" ? window : globalThis);
