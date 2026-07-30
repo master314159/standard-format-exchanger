@@ -2,6 +2,7 @@ python-docx==1.1.2
 lxml==5.3.2
 fonttools==4.57.0
 tkinterdnd2==0.4.2
+pywin32==306
 pyinstaller==5.13.2
 altgraph==0.17.5
 packaging==26.2

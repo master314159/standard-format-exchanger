@@ -9,10 +9,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docx import Document
+from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE
 from docx.enum.text import WD_BREAK
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt
+from docx.shared import Mm, Pt
 from fontTools.ttLib import TTFont
 from lxml import etree
 
@@ -29,6 +31,49 @@ REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
 class ProcessingTests(unittest.TestCase):
+    def test_multiple_line_spacing_is_written_as_word_multiple_not_points(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "倍数行距.docx", with_table=False)
+            data = profile_to_dict(load_builtin_profile())
+            data["styles"]["body"]["line_spacing_mode"] = "one_and_half"
+            data["styles"]["body"]["line_spacing_multiple"] = 1.5
+            profile = profile_from_dict(data)
+
+            result = process_file(source, profile, stamp="multiple-line-spacing")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            body = output.paragraphs[2]
+            self.assertAlmostEqual(body.paragraph_format.line_spacing, 1.5, places=2)
+            spacing = body._p.pPr.find(qn("w:spacing"))
+            self.assertEqual(spacing.get(qn("w:lineRule")), "auto")
+            self.assertEqual(spacing.get(qn("w:line")), "360")
+
+    def test_missing_page_size_uses_profile_defaults_instead_of_failing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for variant in ("missing_both", "missing_width"):
+                with self.subTest(variant=variant):
+                    source = make_sample_docx(Path(temp) / (variant + ".docx"))
+                    document = Document(str(source))
+                    section_properties = document.sections[0]._sectPr
+                    page_size = section_properties.find(qn("w:pgSz"))
+                    self.assertIsNotNone(page_size)
+                    if variant == "missing_both":
+                        section_properties.remove(page_size)
+                    else:
+                        del page_size.attrib[qn("w:w")]
+                    document.save(str(source))
+                    reopened = Document(str(source))
+                    self.assertIsNone(reopened.sections[0].page_width)
+
+                    result = process_file(source, load_builtin_profile(), stamp="missing-page-size-" + variant)
+
+                    self.assertTrue(result.success, result.error_message)
+                    output = Document(str(result.output_path))
+                    self.assertAlmostEqual(output.sections[0].page_width.mm, 210, places=1)
+                    self.assertAlmostEqual(output.sections[0].page_height.mm, 297, places=1)
+                    self.assertTrue(any(item.code == "page_size_missing_defaulted" for item in result.findings))
+
     def test_processing_preserves_source_and_applies_format(self):
         with tempfile.TemporaryDirectory() as temp:
             source = make_sample_docx(Path(temp) / "输入.docx")
@@ -42,8 +87,8 @@ class ProcessingTests(unittest.TestCase):
             self.assertEqual(before, sha256_file(source))
             output = Document(str(result.output_path))
             section = output.sections[0]
-            self.assertAlmostEqual(section.top_margin.mm, 37, places=1)
-            self.assertAlmostEqual(section.left_margin.mm, 28, places=1)
+            self.assertAlmostEqual(section.top_margin.mm, 25.4, places=1)
+            self.assertAlmostEqual(section.left_margin.mm, 25.4, places=1)
             self.assertEqual(output.paragraphs[3].text, "一、工作目标")
             self.assertEqual(output.paragraphs[9].text, "2026年7月14日")
             self.assertIn("https://example.com/a,b", output.paragraphs[2].text)
@@ -53,6 +98,14 @@ class ProcessingTests(unittest.TestCase):
             ]
             self.assertEqual(outline_values, ["9", "0", "1", "2", "3"])
             self.assertEqual(sum(item.code == "outline_level_applied" for item in result.findings), 4)
+            self.assertEqual(
+                [paragraph.style.style_id for paragraph in output.paragraphs[3:7]],
+                ["Heading1", "Heading2", "Heading3", "Heading4"],
+            )
+            self.assertEqual(
+                [paragraph._p.pPr.find(qn("w:ind")).get(qn("w:firstLineChars")) for paragraph in output.paragraphs[3:7]],
+                ["200", "200", "200", "200"],
+            )
             with zipfile.ZipFile(str(result.output_path), "r") as archive:
                 footer_parts = [name for name in archive.namelist() if name.startswith("word/footer") and name.endswith(".xml")]
                 self.assertTrue(footer_parts)
@@ -84,6 +137,29 @@ class ProcessingTests(unittest.TestCase):
                             encrypted[index] ^= key[index % 16]
                         font = TTFont(io.BytesIO(bytes(encrypted)), lazy=False)
                         font.close()
+
+    def test_source_physical_indents_are_cleared_before_character_indent_is_applied(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "混合缩进.docx", with_table=False)
+            document = Document(str(source))
+            body = document.paragraphs[2]
+            body.runs[0].text = "\t　" + body.runs[0].text
+            ind = body._p.get_or_add_pPr().get_or_add_ind()
+            ind.set(qn("w:left"), "720")
+            ind.set(qn("w:start"), "720")
+            ind.set(qn("w:firstLine"), "640")
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="indent-cleanup")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            output_ind = output.paragraphs[2]._p.pPr.find(qn("w:ind"))
+            self.assertFalse(output.paragraphs[2].text.startswith(("\t", " ", "　")))
+            self.assertEqual(output_ind.get(qn("w:firstLineChars")), "200")
+            self.assertIsNone(output_ind.get(qn("w:left")))
+            self.assertIsNone(output_ind.get(qn("w:start")))
+            self.assertIsNone(output_ind.get(qn("w:firstLine")))
 
     def test_complex_footer_and_picture_are_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -143,6 +219,22 @@ class ProcessingTests(unittest.TestCase):
         self.assertTrue(all(entry.source == "installed" for entry in plan.values()))
         self.assertFalse(any(entry.should_embed for entry in plan.values()))
 
+    def test_academic_and_legal_profiles_apply_distinct_page_and_body_rules(self):
+        cases = (
+            ("academic_document_v1", 25, 12),
+            ("legal_document_v1", 30, 14),
+        )
+        for profile_id, left_margin_mm, body_size in cases:
+            with self.subTest(profile_id=profile_id), tempfile.TemporaryDirectory() as temp:
+                source = make_sample_docx(Path(temp) / (profile_id + ".docx"))
+                profile = load_builtin_profile(profile_id)
+                result = process_file(source, profile, stamp="profile-run")
+                self.assertTrue(result.success, result.error_message)
+                output = Document(str(result.output_path))
+                self.assertAlmostEqual(output.sections[0].left_margin.mm, left_margin_mm, places=1)
+                self.assertAlmostEqual(output.paragraphs[2].runs[0].font.size.pt, body_size, places=1)
+                self.assertEqual(output.paragraphs[3]._p.pPr.find(qn("w:outlineLvl")).get(qn("w:val")), "0")
+
     def test_title_emphasis_is_normalized_but_body_emphasis_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
             source = make_sample_docx(Path(temp) / "强调格式.docx")
@@ -191,18 +283,104 @@ class ProcessingTests(unittest.TestCase):
             self.assertTrue(result.success, result.error_message)
             output = Document(str(result.output_path))
             data_table = output.tables[0]
+            table_pr = data_table._tbl.tblPr
+            table_width = int(table_pr.find(qn("w:tblW")).get(qn("w:w")))
+            grid_widths = [
+                int(column.get(qn("w:w")))
+                for column in data_table._tbl.tblGrid.gridCol_lst
+            ]
+            self.assertEqual(table_pr.find(qn("w:jc")).get(qn("w:val")), "center")
+            self.assertEqual(table_pr.find(qn("w:tblInd")).get(qn("w:w")), "0")
+            self.assertEqual(table_pr.find(qn("w:tblLayout")).get(qn("w:type")), "fixed")
+            self.assertLessEqual(table_width, 9072)
+            self.assertEqual(sum(grid_widths), table_width)
             self.assertEqual(data_table.cell(0, 0).vertical_alignment, WD_CELL_VERTICAL_ALIGNMENT.CENTER)
             self.assertEqual(data_table.cell(0, 0).paragraphs[0].alignment, 1)
             self.assertAlmostEqual(data_table.cell(0, 0).paragraphs[0].runs[0].font.size.pt, 10.5, places=1)
+            for row in data_table.rows:
+                for cell in row.cells:
+                    for paragraph in cell.paragraphs:
+                        indent = paragraph._p.get_or_add_pPr().find(qn("w:ind"))
+                        self.assertIsNotNone(indent)
+                        self.assertIsNone(indent.get(qn("w:firstLineChars")))
+                        self.assertIsNone(indent.get(qn("w:firstLine")))
+                        self.assertIsNone(indent.get(qn("w:hangingChars")))
+                        self.assertIsNone(indent.get(qn("w:hanging")))
+                        self.assertIsNone(indent.get(qn("w:leftChars")))
+                        self.assertIsNone(indent.get(qn("w:left")))
             self.assertEqual(
                 data_table.cell(0, 0).paragraphs[0].runs[0]._r.get_or_add_rPr().rFonts.get(qn("w:eastAsia")),
                 plan[profile.tables.header_font_role].family,
             )
             self.assertEqual(data_table.rows[1]._tr.trPr.trHeight.get(qn("w:hRule")), "atLeast")
             self.assertIsNotNone(data_table.rows[0]._tr.trPr.find(qn("w:tblHeader")))
+            self.assertTrue(
+                all(row._tr.get_or_add_trPr().find(qn("w:cantSplit")) is not None for row in data_table.rows)
+            )
             self.assertEqual(output.tables[1].cell(0, 0).paragraphs[0].runs[0].font.name, "Courier New")
             self.assertTrue(any(item.code == "table_formatted" and item.applied for item in result.findings))
             self.assertTrue(any(item.code == "table_layout_preserved" for item in result.findings))
+
+    def test_oversized_tables_fit_their_actual_section_and_release_no_wrap(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "超宽表格.docx", with_table=False)
+            document = Document(str(source))
+            portrait_table = document.add_table(rows=4, cols=12)
+            headers = ["序号", "单位", "项目名称", "类别", "负责人", "时间", "预算", "状态", "依据", "风险", "措施", "备注"]
+            for column_index, header in enumerate(headers):
+                portrait_table.cell(0, column_index).text = header
+            for row_index in range(1, 4):
+                for column_index in range(12):
+                    portrait_table.cell(row_index, column_index).text = (
+                        "第%d行第%d列较长内容，必须完整换行显示" % (row_index, column_index + 1)
+                    )
+            for grid_column in portrait_table._tbl.tblGrid.gridCol_lst:
+                grid_column.set(qn("w:w"), "2400")
+            floating = OxmlElement("w:tblpPr")
+            floating.set(qn("w:tblpX"), "9000")
+            portrait_table._tbl.tblPr.append(floating)
+            for row in portrait_table.rows:
+                for cell in row.cells:
+                    tc_pr = cell._tc.get_or_add_tcPr()
+                    tc_pr.append(OxmlElement("w:noWrap"))
+                    tc_pr.append(OxmlElement("w:tcFitText"))
+
+            landscape = document.add_section()
+            landscape.orientation = WD_ORIENT.LANDSCAPE
+            landscape.page_width = Mm(297)
+            landscape.page_height = Mm(210)
+            landscape.left_margin = Mm(18)
+            landscape.right_margin = Mm(18)
+            landscape_table = document.add_table(rows=3, cols=8)
+            for row_index, row in enumerate(landscape_table.rows):
+                for column_index, cell in enumerate(row.cells):
+                    cell.text = "横向节字段%d-%d，按横向版心扩展" % (row_index + 1, column_index + 1)
+            for grid_column in landscape_table._tbl.tblGrid.gridCol_lst:
+                grid_column.set(qn("w:w"), "2600")
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="oversized-table")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            first, second = output.tables
+            first_width = int(first._tbl.tblPr.find(qn("w:tblW")).get(qn("w:w")))
+            second_width = int(second._tbl.tblPr.find(qn("w:tblW")).get(qn("w:w")))
+            portrait_usable = int(output.sections[0].page_width.twips - output.sections[0].left_margin.twips - output.sections[0].right_margin.twips)
+            landscape_usable = int(output.sections[1].page_width.twips - output.sections[1].left_margin.twips - output.sections[1].right_margin.twips)
+            self.assertLessEqual(first_width, portrait_usable)
+            self.assertEqual(first_width, sum(int(item.get(qn("w:w"))) for item in first._tbl.tblGrid.gridCol_lst))
+            self.assertGreater(second_width, first_width)
+            self.assertLessEqual(second_width, landscape_usable)
+            self.assertIsNone(first._tbl.tblPr.find(qn("w:tblpPr")))
+            self.assertFalse(first._element.xpath(".//w:noWrap | .//w:tcFitText"))
+            self.assertAlmostEqual(first.cell(1, 1).paragraphs[0].runs[0].font.size.pt, 8.0, places=1)
+            margins = first._tbl.tblPr.find(qn("w:tblCellMar"))
+            self.assertEqual(margins.find(qn("w:left")).get(qn("w:w")), "30")
+            self.assertEqual(margins.find(qn("w:right")).get(qn("w:w")), "30")
+            self.assertIn("必须完整换行显示", first.cell(3, 11).text)
+            self.assertTrue(any(item.code == "table_width_fitted" and item.applied for item in result.findings))
+            self.assertTrue(any(item.code == "table_ultra_wide_compacted" and item.applied for item in result.findings))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import threading
@@ -15,23 +16,182 @@ except ImportError:
     TkinterDnD = None
     DND_AVAILABLE = False
 
-from .analyzer import analyze_document
 from .font_embedder import prepare_font_plan
+from .font_catalog import build_font_choices, resolve_font_choice
+from . import __version__
 from .models import DocumentType
-from .processor import batch_timestamp, output_directory, process_file
+from .processor import analyze_input_document, batch_timestamp, output_directory, process_file
 from .profile import profile_to_dict
 from .profile_store import ProfileStore
 from .report import write_batch_report
-from .security import inspect_docx
+from .resources import asset_path
+from .ui_settings import DEFAULT_PERSONAL_NOTE, load_personal_note, save_personal_note, verify_admin_password
+from .typography import (
+    current_line_spacing_choice,
+    font_size_choice,
+    line_spacing_choices,
+    parse_line_spacing_setting,
+    parse_measurement,
+)
 
 
 TYPE_VALUES = [item.value for item in DocumentType]
+SUPPORTED_INPUT_EXTENSIONS = (".docx", ".doc", ".wps")
+APP_DISPLAY_NAME = "离线公文格式整理器 v%s" % __version__
+
+
+class HoverNote:
+    def __init__(self, widget, text, character_widget=None, character_image=None, command=None):
+        self.widget = widget
+        self.text = text
+        self.popup = None
+        self.character_widget = character_widget
+        self.character_image = character_image
+        self.flight = None
+        self.flight_after = None
+        self.blank_image = None
+        self.command = command
+        if character_widget is not None and character_image is not None:
+            self.blank_image = tk.PhotoImage(
+                master=widget,
+                width=character_image.width(),
+                height=character_image.height(),
+            )
+        widget.bind("<Enter>", self.show, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<Button-1>", self._on_click, add="+")
+
+    def set_text(self, text):
+        self.text = text
+        if self.popup is not None:
+            self.hide()
+
+    def _on_click(self, _event=None):
+        self.hide()
+        if self.command is not None:
+            self.command()
+        else:
+            self.show()
+
+    def show(self, _event=None):
+        if self.popup is not None:
+            return
+        popup = tk.Toplevel(self.widget)
+        popup.wm_overrideredirect(True)
+        try:
+            popup.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        label = tk.Label(
+            popup,
+            text=self.text,
+            justify="left",
+            wraplength=500,
+            background="#fff8dc",
+            foreground="#4b5563",
+            relief="solid",
+            borderwidth=1,
+            padx=10,
+            pady=7,
+            font=("Microsoft YaHei", 9),
+        )
+        label.pack()
+        popup.update_idletasks()
+        x = self.widget.winfo_rootx() + self.widget.winfo_width() // 2 - popup.winfo_reqwidth() // 2
+        y = self.widget.winfo_rooty() - popup.winfo_reqheight() - 6
+        x = max(6, min(x, self.widget.winfo_screenwidth() - popup.winfo_reqwidth() - 6))
+        y = max(6, y)
+        popup.wm_geometry("+%d+%d" % (x, y))
+        self.popup = popup
+        self._start_flight(x, y, popup.winfo_reqwidth(), popup.winfo_reqheight())
+
+    def _start_flight(self, popup_x, popup_y, popup_width, popup_height):
+        if self.character_widget is None or self.character_image is None:
+            return
+        self.character_widget.update_idletasks()
+        start_x = self.character_widget.winfo_rootx()
+        start_y = self.character_widget.winfo_rooty()
+        width = self.character_image.width()
+        height = self.character_image.height()
+        destination_x = max(4, min(popup_x + 12, self.widget.winfo_screenwidth() - width - 4))
+        destination_y = max(4, popup_y - height - 4)
+
+        self.character_widget.configure(image=self.blank_image)
+        flight = tk.Toplevel(self.widget)
+        flight.wm_overrideredirect(True)
+        key_color = "#01ff01"
+        flight.configure(background=key_color)
+        try:
+            flight.attributes("-topmost", True)
+            flight.attributes("-transparentcolor", key_color)
+        except tk.TclError:
+            pass
+        tk.Label(
+            flight,
+            image=self.character_image,
+            background=key_color,
+            borderwidth=0,
+            highlightthickness=0,
+        ).pack()
+        flight.wm_geometry("%dx%d+%d+%d" % (width, height, start_x, start_y))
+        self.flight = flight
+
+        steps = 26
+
+        def animate(step):
+            if self.flight is None or not self.flight.winfo_exists():
+                return
+            progress = min(1.0, float(step) / steps)
+            eased = 1.0 - (1.0 - progress) ** 3
+            x = round(start_x + (destination_x - start_x) * eased)
+            y = round(start_y + (destination_y - start_y) * eased - math.sin(math.pi * progress) * 24)
+            self.flight.wm_geometry("%dx%d+%d+%d" % (width, height, x, y))
+            if step < steps:
+                self.flight_after = self.widget.after(16, animate, step + 1)
+            else:
+                self._hover_at_destination(destination_x, destination_y, width, height, 0)
+
+        animate(0)
+
+    def _hover_at_destination(self, x, y, width, height, phase):
+        if self.flight is None or not self.flight.winfo_exists():
+            return
+        bob_y = y + round(math.sin(phase * math.pi / 8.0) * 3)
+        self.flight.wm_geometry("%dx%d+%d+%d" % (width, height, x, bob_y))
+        self.flight_after = self.widget.after(
+            70,
+            self._hover_at_destination,
+            x,
+            y,
+            width,
+            height,
+            phase + 1,
+        )
+
+    def hide(self, _event=None):
+        if self.flight_after is not None:
+            try:
+                self.widget.after_cancel(self.flight_after)
+            except tk.TclError:
+                pass
+            self.flight_after = None
+        if self.flight is not None:
+            try:
+                self.flight.destroy()
+            except tk.TclError:
+                pass
+            self.flight = None
+        if self.character_widget is not None and self.character_image is not None:
+            self.character_widget.configure(image=self.character_image)
+        if self.popup is not None:
+            self.popup.destroy()
+            self.popup = None
 
 
 class ProfileEditor(tk.Toplevel):
     def __init__(self, parent, store, profile, on_saved):
         tk.Toplevel.__init__(self, parent)
-        self.title("编辑格式方案")
+        self.title("编辑格式方案 · v%s" % __version__)
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
@@ -39,32 +199,76 @@ class ProfileEditor(tk.Toplevel):
         self.on_saved = on_saved
         self.data = profile_to_dict(profile)
         self.variables = {}
+        self.font_fields = {}
         frame = ttk.Frame(self, padding=16)
         frame.grid(sticky="nsew")
 
         fields = [
-            ("方案名称", "name", self.data["name"]),
-            ("方案标识", "profile_id", self.data["profile_id"]),
-            ("上边距 mm", "page.margin_top_mm", self.data["page"]["margin_top_mm"]),
-            ("下边距 mm", "page.margin_bottom_mm", self.data["page"]["margin_bottom_mm"]),
-            ("左边距 mm", "page.margin_left_mm", self.data["page"]["margin_left_mm"]),
-            ("右边距 mm", "page.margin_right_mm", self.data["page"]["margin_right_mm"]),
-            ("标题字号 pt", "styles.title.size_pt", self.data["styles"]["title"]["size_pt"]),
-            ("正文字号 pt", "styles.body.size_pt", self.data["styles"]["body"]["size_pt"]),
-            ("固定行距 pt", "styles.body.line_spacing_pt", self.data["styles"]["body"]["line_spacing_pt"]),
-            ("标题字体", "fonts.title.family", self.data["fonts"]["title"]["family"]),
-            ("正文字体", "fonts.body.family", self.data["fonts"]["body"]["family"]),
-            ("一级标题字体", "fonts.hei.family", self.data["fonts"]["hei"]["family"]),
-            ("二级标题字体", "fonts.kai.family", self.data["fonts"]["kai"]["family"]),
+            ("方案名称", "name", self.data["name"], None),
+            ("方案标识", "profile_id", self.data["profile_id"], None),
+            ("上边距 mm", "page.margin_top_mm", self.data["page"]["margin_top_mm"], (20, 25, 28, 30, 35, 37)),
+            ("下边距 mm", "page.margin_bottom_mm", self.data["page"]["margin_bottom_mm"], (20, 25, 28, 30, 35)),
+            ("左边距 mm", "page.margin_left_mm", self.data["page"]["margin_left_mm"], (20, 25, 28, 30, 32)),
+            ("右边距 mm", "page.margin_right_mm", self.data["page"]["margin_right_mm"], (20, 25, 26, 28, 30, 32)),
+            ("标题字号（磅/号）", "styles.title.size_pt", self.data["styles"]["title"]["size_pt"], tuple(font_size_choice(item) for item in (16, 18, 20, 22, 24, 26))),
+            ("正文字号（磅/号）", "styles.body.size_pt", self.data["styles"]["body"]["size_pt"], tuple(font_size_choice(item) for item in (9, 10.5, 12, 14, 15, 16, 18))),
+            ("正文行距", "styles.body.line_spacing_setting", current_line_spacing_choice(self.data["styles"]["body"]), line_spacing_choices()),
         ]
-        for row, (label, key, value) in enumerate(fields):
+        for row, (label, key, value, values) in enumerate(fields):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4, padx=(0, 12))
-            variable = tk.StringVar(value=str(value))
+            if key.endswith("size_pt"):
+                display_value = font_size_choice(value)
+            else:
+                display_value = str(value)
+            variable = tk.StringVar(value=display_value)
             self.variables[key] = variable
-            ttk.Entry(frame, textvariable=variable, width=34).grid(row=row, column=1, sticky="ew", pady=4)
-        ttk.Label(frame, text="单位字体文件可在“方案管理”中导入后绑定到对应角色。", foreground="#65737e").grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(10, 4))
+            if values:
+                ttk.Combobox(frame, textvariable=variable, values=[str(item) for item in values], state="normal", width=36).grid(row=row, column=1, sticky="ew", pady=4)
+            else:
+                ttk.Entry(frame, textvariable=variable, width=34).grid(row=row, column=1, sticky="ew", pady=4)
+
+        semantic_fonts = (
+            ("标题", "title", "title"),
+            ("正文", "body", "body"),
+            ("一级标题", "heading_1", "heading_1"),
+            ("二级标题", "heading_2", "heading_2"),
+        )
+        roles = {}
+        for label, style_name, category in semantic_fonts:
+            role = self.data["styles"][style_name]["font_role"]
+            entry = roles.setdefault(role, {"labels": [], "category": category})
+            entry["labels"].append(label)
+        row = len(fields)
+        for role, descriptor in roles.items():
+            key = "fonts.%s.family" % role
+            current = self.data["fonts"][role]
+            choices = build_font_choices(self.data["fonts"], role, descriptor["category"])
+            selected = next((choice.label for choice in choices if choice.family == current.get("family")), current.get("family", ""))
+            variable = tk.StringVar(value=selected)
+            self.variables[key] = variable
+            self.font_fields[key] = {"role": role, "choices": choices, "current": current}
+            ttk.Label(frame, text="、".join(descriptor["labels"]) + "字体").grid(row=row, column=0, sticky="w", pady=4, padx=(0, 12))
+            ttk.Combobox(
+                frame,
+                textvariable=variable,
+                values=[choice.label for choice in choices],
+                state="normal",
+                width=44,
+                height=min(12, max(6, len(choices))),
+            ).grid(row=row, column=1, sticky="ew", pady=4)
+            row += 1
+        ttk.Label(
+            frame,
+            text="字体状态：[已内置/已导入] 会随文档嵌入；[本机已安装] 依赖当前电脑；[未检测到] 会回退并在报告提示。",
+            foreground="#65737e",
+            wraplength=560,
+            justify="left",
+        ).grid(row=row, column=0, columnspan=2, sticky="w", pady=(10, 4))
+        row += 1
+        ttk.Label(frame, text="pt 就是磅；字号同时标注中文号数。行距没有‘几号’，这里显示固定值及用途。所有下拉框仍可直接输入。", foreground="#65737e", wraplength=620, justify="left").grid(row=row, column=0, columnspan=2, sticky="w", pady=(2, 4))
+        row += 1
         buttons = ttk.Frame(frame)
-        buttons.grid(row=len(fields) + 1, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        buttons.grid(row=row, column=0, columnspan=2, sticky="e", pady=(12, 0))
         ttk.Button(buttons, text="取消", command=self.destroy).pack(side="right")
         ttk.Button(buttons, text="保存", command=self.save).pack(side="right", padx=(0, 8))
 
@@ -79,8 +283,21 @@ class ProfileEditor(tk.Toplevel):
         try:
             for key, variable in self.variables.items():
                 raw = variable.get().strip()
+                if key in self.font_fields:
+                    field = self.font_fields[key]
+                    self.data["fonts"][field["role"]] = resolve_font_choice(
+                        raw,
+                        field["choices"],
+                        field["current"],
+                    )
+                    continue
+                if key.endswith(".line_spacing_setting"):
+                    style_name = key.split(".")[1]
+                    style = self.data["styles"][style_name]
+                    style.update(parse_line_spacing_setting(raw, style.get("line_spacing_pt", 28.95)))
+                    continue
                 if key.startswith("page.") or key.startswith("styles."):
-                    value = float(raw)
+                    value = parse_measurement(raw)
                 else:
                     value = raw
                 self._set_nested(key, value)
@@ -97,7 +314,7 @@ class ProfileEditor(tk.Toplevel):
 class ProfileManager(tk.Toplevel):
     def __init__(self, parent, store, current_profile_id, on_changed):
         tk.Toplevel.__init__(self, parent)
-        self.title("格式方案管理")
+        self.title("格式方案管理 · v%s" % __version__)
         self.geometry("860x420")
         self.transient(parent)
         self.store = store
@@ -114,7 +331,7 @@ class ProfileManager(tk.Toplevel):
         buttons.pack(fill="x", pady=(12, 0))
         for text, command in (
             ("从标准样稿创建", self.create_from_template),
-            ("复制国标方案", self.clone),
+            ("复制所选方案", self.clone),
             ("编辑", self.edit),
             ("导入方案", self.import_package),
             ("导出方案", self.export_package),
@@ -199,7 +416,7 @@ class ProfileManager(tk.Toplevel):
         if not profile_id:
             return
         try:
-            profile = self.store.clone_builtin(profile_id, name)
+            profile = self.store.clone_builtin(profile_id, name, self.selected_profile())
             self.refresh(profile.profile_id)
             self.on_changed(profile.profile_id)
         except Exception as exc:
@@ -210,7 +427,7 @@ class ProfileManager(tk.Toplevel):
         if not profile:
             return
         if profile.readonly:
-            messagebox.showinfo("只读方案", "内置国标方案不能修改，请先复制。", parent=self)
+            messagebox.showinfo("只读方案", "内置方案不能修改，请先复制。", parent=self)
             return
         ProfileEditor(self, self.store, profile, self._saved)
 
@@ -277,10 +494,11 @@ class ProfileManager(tk.Toplevel):
 class FormatterApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("离线公文格式整理器")
+        self.root.title(APP_DISPLAY_NAME)
         self.root.geometry("980x680")
         self.root.minsize(820, 560)
         self.store = ProfileStore()
+        self.personal_note_text = load_personal_note(self.store.root)
         self.items = {}
         self.running = False
         self.last_output_dir = None
@@ -296,16 +514,16 @@ class FormatterApp:
 
         outer = ttk.Frame(root, padding=18)
         outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="离线公文格式整理器", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(outer, text=APP_DISPLAY_NAME, style="Title.TLabel").pack(anchor="w")
         ttk.Label(outer, text="文档只在本机处理，原件不会被覆盖。", style="Hint.TLabel").pack(anchor="w", pady=(3, 14))
 
-        self.drop = ttk.Label(outer, text="把 DOCX 文件拖到这里\n或点击“添加文件”", style="Drop.TLabel", relief="ridge", padding=24)
+        self.drop = ttk.Label(outer, text="把 DOCX、DOC 或 WPS 文件拖到这里\n或点击“添加文件”", style="Drop.TLabel", relief="ridge", padding=24)
         self.drop.pack(fill="x")
         if DND_AVAILABLE:
             self.drop.drop_target_register(DND_FILES)
             self.drop.dnd_bind("<<Drop>>", self.on_drop)
         else:
-            self.drop.configure(text="点击“添加文件”选择 DOCX\n当前开发环境未加载拖放组件，便携版将自动包含")
+            self.drop.configure(text="点击“添加文件”选择 DOCX、DOC 或 WPS\n当前环境无法拖放，点击选择仍可正常使用")
 
         toolbar = ttk.Frame(outer)
         toolbar.pack(fill="x", pady=12)
@@ -348,7 +566,54 @@ class FormatterApp:
         self.open_button = ttk.Button(actions, text="打开结果文件夹", command=self.open_results, state="disabled")
         self.open_button.pack(side="right", padx=(0, 8))
         ttk.Label(actions, text="低置信度段落保持原样，并在报告中提示。", style="Hint.TLabel").pack(side="left")
+        self.xiaoyao_image = None
+        try:
+            source_image = tk.PhotoImage(file=str(asset_path("ui", "li-xiaoyao-chibi.png")))
+            self.xiaoyao_image = source_image.subsample(6, 6)
+        except (OSError, tk.TclError):
+            pass
+        xiaoyao = None
+        if self.xiaoyao_image is not None:
+            xiaoyao = ttk.Label(actions, image=self.xiaoyao_image, style="Hint.TLabel")
+        personal = ttk.Label(actions, text="ⓘ", style="Hint.TLabel", cursor="hand2")
+        personal.pack(side="right", padx=(4, 6))
+        if xiaoyao is not None:
+            xiaoyao.pack(side="right", padx=(0, 2))
+        self.personal_note = HoverNote(
+            personal,
+            self.personal_note_text,
+            xiaoyao,
+            self.xiaoyao_image,
+            command=self.manage_personal_note,
+        )
         self.refresh_profiles()
+
+    def manage_personal_note(self):
+        password = simpledialog.askstring(
+            "管理员设置",
+            "请输入管理员密码：",
+            parent=self.root,
+            show="*",
+        )
+        if password is None:
+            return
+        if not verify_admin_password(password):
+            messagebox.showerror("密码错误", "管理员密码不正确。", parent=self.root)
+            return
+        value = simpledialog.askstring(
+            "修改悬停留言",
+            "请输入新的悬停文字（最多 200 字；留空恢复默认）：",
+            parent=self.root,
+            initialvalue=self.personal_note_text,
+        )
+        if value is None:
+            return
+        try:
+            self.personal_note_text = save_personal_note(self.store.root, value)
+            self.personal_note.set_text(self.personal_note_text)
+            messagebox.showinfo("保存成功", "悬停文字已保存到当前电脑。", parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("保存失败", str(exc), parent=self.root)
 
     def refresh_profiles(self, select_id=None):
         profiles = self.store.list_profiles()
@@ -390,7 +655,11 @@ class FormatterApp:
         ProfileManager(self.root, self.store, profile.profile_id, lambda profile_id: self.refresh_profiles(profile_id))
 
     def choose_files(self):
-        paths = filedialog.askopenfilenames(parent=self.root, title="选择 DOCX 文件", filetypes=[("Word 文档", "*.docx")])
+        paths = filedialog.askopenfilenames(
+            parent=self.root,
+            title="选择文档",
+            filetypes=[("支持的文档", "*.docx *.doc *.wps"), ("Word DOCX", "*.docx"), ("Word 97-2003", "*.doc"), ("WPS 文档", "*.wps")],
+        )
         self.add_files(paths)
 
     def on_drop(self, event):
@@ -402,8 +671,12 @@ class FormatterApp:
 
     def add_files(self, paths):
         pending = []
+        unsupported = []
         for raw in paths:
             path = Path(raw).resolve()
+            if path.suffix.lower() not in SUPPORTED_INPUT_EXTENSIONS:
+                unsupported.append(path.name)
+                continue
             key = str(path).lower()
             if key in self.items:
                 continue
@@ -413,6 +686,12 @@ class FormatterApp:
         if pending:
             self.status_var.set("正在分析 %d 份文件…" % len(pending))
             threading.Thread(target=self._analyze_worker, args=(pending,), daemon=True).start()
+        if unsupported:
+            messagebox.showwarning(
+                "文件格式不支持",
+                "以下文件未添加，只支持 DOCX、DOC 和 WPS：\n%s" % "\n".join(unsupported[:10]),
+                parent=self.root,
+            )
 
     def _analyze_worker(self, keys):
         for key in keys:
@@ -420,8 +699,7 @@ class FormatterApp:
             if not record:
                 continue
             try:
-                inspection = inspect_docx(record["path"])
-                analysis = analyze_document(record["path"], inspection)
+                analysis = analyze_input_document(record["path"])
                 record["analysis"] = analysis
                 record["valid"] = True
                 self.root.after(0, self._update_analysis_row, key, analysis.document_type.value, analysis.document_type_confidence, "等待处理")

@@ -59,6 +59,72 @@ def make_standard_description(path, body_family="仿宋_GB2312"):
 
 
 class TemplateImporterTests(unittest.TestCase):
+    def test_understands_unit_description_with_title_specification_and_declared_indents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "网络学院文本材料格式规范.docx"
+            document = Document()
+            title = document.add_paragraph()
+            title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _set_run_font(title.add_run("网络学院文本材料格式规范"), "FZXiaoBiaoSong-B05", 22, False)
+            document.add_paragraph("（方正小标宋，二号，居中）")
+            document.add_paragraph("副标题（楷体GB2312，三号，居中）")
+            document.add_paragraph("时间、署名等（仿宋GB2312，三号，居中）")
+            document.add_paragraph("正文（仿宋GB2312，三号，首行缩进2字符）")
+            document.add_paragraph("一、……（一级标题，黑体，三号，首行缩进2字符）")
+            document.add_paragraph("（一）……（二级标题，楷体GB2312，三号，首行缩进2字符）")
+            document.add_paragraph("1.……（三级标题，仿宋GB2312，三号，首行缩进2字符）")
+            document.add_paragraph("行距：固定值30磅")
+            document.save(str(source))
+
+            analysis = analyze_template(source)
+
+            self.assertEqual(analysis.samples[ParagraphRole.TITLE].font_family, "FZXiaoBiaoSong-B05")
+            self.assertEqual(analysis.samples[ParagraphRole.TITLE].size_pt, 22)
+            self.assertEqual(analysis.samples[ParagraphRole.TITLE].alignment, "center")
+            self.assertNotIn("副标题", analysis.samples[ParagraphRole.TITLE].text)
+            self.assertEqual(analysis.samples[ParagraphRole.SUBTITLE].font_family, "楷体GB2312")
+            self.assertEqual(analysis.samples[ParagraphRole.SUBTITLE].size_pt, 16)
+            self.assertEqual(analysis.samples[ParagraphRole.SUBTITLE].alignment, "center")
+            self.assertEqual(analysis.samples[ParagraphRole.BODY].font_family, "仿宋GB2312")
+            self.assertEqual(analysis.samples[ParagraphRole.BODY].first_line_chars, 2)
+            self.assertEqual(analysis.samples[ParagraphRole.HEADING_1].font_family, "黑体")
+            self.assertEqual(analysis.samples[ParagraphRole.HEADING_1].first_line_chars, 2)
+            self.assertEqual(analysis.samples[ParagraphRole.HEADING_2].font_family, "楷体GB2312")
+            self.assertEqual(analysis.samples[ParagraphRole.HEADING_3].font_family, "仿宋GB2312")
+            self.assertEqual(analysis.samples[ParagraphRole.SIGNATURE].alignment, "center")
+            self.assertEqual(analysis.samples[ParagraphRole.DATE].alignment, "center")
+            self.assertEqual(analysis.samples[ParagraphRole.BODY].line_spacing_mode, "exact")
+            self.assertEqual(analysis.samples[ParagraphRole.BODY].line_spacing_pt, 30)
+            self.assertEqual(analysis.samples[ParagraphRole.HEADING_2].line_spacing_pt, 30)
+
+            store = ProfileStore(Path(directory) / "profile-data")
+            profile, _ = store.create_from_template(
+                source,
+                "network_school",
+                "网络学院文本材料",
+                load_founder_profile(),
+            )
+            self.assertEqual(profile.styles[ParagraphRole.SIGNATURE.value].alignment, "center")
+            self.assertEqual(profile.styles[ParagraphRole.DATE.value].alignment, "center")
+            self.assertEqual(profile.styles[ParagraphRole.BODY.value].alignment, "justify")
+
+    def test_analyzes_multiple_line_spacing_without_converting_it_to_points(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "倍数行距说明.docx"
+            document = Document()
+            body = document.add_paragraph()
+            body.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            body.paragraph_format.line_spacing = 1.5
+            _set_run_font(body.add_run("正文内容应使用仿宋三号字并采用1.5倍行距。"), "仿宋", 16, False)
+            document.save(str(source))
+
+            analysis = analyze_template(source)
+            sample = analysis.samples[ParagraphRole.BODY]
+
+            self.assertEqual(sample.line_spacing_mode, "one_and_half")
+            self.assertEqual(sample.line_spacing_multiple, 1.5)
+            self.assertIsNone(sample.line_spacing_pt)
+
     def test_analyzes_applied_heading_and_body_format(self):
         with tempfile.TemporaryDirectory() as directory:
             source = make_standard_description(Path(directory) / "标准格式说明.docx")

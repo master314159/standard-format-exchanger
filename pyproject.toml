@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gongwen-formatter"
-version = "1.4.0"
+version = "1.6.8"
 description = "Offline GB/T 9704-2012 DOCX formatter"
 requires-python = ">=3.8"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
   "lxml>=5.0,<6.1",
   "fonttools>=4.50,<5",
   "tkinterdnd2>=0.4,<0.5",
+  "pywin32>=305,<307; platform_system == 'Windows'",
 ]
 
 [tool.setuptools]
@@ -26,4 +27,5 @@ gongwen_formatter = [
   "assets/profiles/*.json",
   "assets/schema/*.json",
   "assets/fonts/*",
+  "assets/ui/*.png",
 ]

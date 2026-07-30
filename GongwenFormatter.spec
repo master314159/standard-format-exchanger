@@ -5,12 +5,14 @@ from PyInstaller.utils.hooks import collect_data_files
 
 
 ROOT = Path(SPECPATH)
+APP_NAME = os.environ.get("GONGWEN_APP_NAME", "公文格式整理器")
 assets_root = ROOT / "src" / "gongwen_formatter" / "assets"
 compact_private = os.environ.get("GONGWEN_COMPACT_PRIVATE_BUILD", "").strip() == "1"
 if compact_private:
     datas = [
         (str(assets_root / "profiles"), "gongwen_formatter/assets/profiles"),
         (str(assets_root / "schema"), "gongwen_formatter/assets/schema"),
+        (str(assets_root / "ui"), "gongwen_formatter/assets/ui"),
         (
             str(assets_root / "fonts" / "GongwenAssistantSerif-SemiBold.ttf"),
             "gongwen_formatter/assets/fonts",
@@ -31,7 +33,14 @@ a = Analysis(
     pathex=[str(ROOT / "src")],
     binaries=[],
     datas=datas,
-    hiddenimports=["tkinterdnd2", "tkinterdnd2.TkinterDnD"],
+    hiddenimports=[
+        "tkinterdnd2",
+        "tkinterdnd2.TkinterDnD",
+        "pythoncom",
+        "pywintypes",
+        "win32com",
+        "win32com.client",
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -47,7 +56,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="公文格式整理器",
+    name=APP_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -67,5 +76,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="公文格式整理器",
+    name=APP_NAME,
 )

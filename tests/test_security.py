@@ -19,6 +19,7 @@ class SecurityTests(unittest.TestCase):
             inspection = inspect_docx(path)
             self.assertTrue(inspection.has_revisions)
             self.assertTrue(inspection.has_external_relationships)
+            self.assertFalse(inspection.has_embedded_objects)
             self.assertGreater(inspection.entry_count, 5)
 
     def test_path_traversal_is_rejected(self):
@@ -44,4 +45,3 @@ class SecurityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

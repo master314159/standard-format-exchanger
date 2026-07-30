@@ -13,7 +13,7 @@
   var MAX_EXPANDED = 500 * 1024 * 1024;
   var MAX_ENTRIES = 5000;
 
-  var PROFILE = {
+  var GBT_PROFILE = {
     title: { familyRole: "title", size: 22, align: "center", first: 0, line: 35, bold: false },
     subtitle: { familyRole: "body", size: 16, align: "center", first: 0, line: 28.95, bold: false },
     recipient: { familyRole: "body", size: 16, align: "left", first: 0, line: 28.95, bold: null },
@@ -26,6 +26,72 @@
     signature: { familyRole: "body", size: 16, align: "right", first: 0, line: 28.95, bold: null },
     date: { familyRole: "body", size: 16, align: "right", first: 0, line: 28.95, bold: null },
     other: { familyRole: "body", size: 16, align: "both", first: 0, line: 28.95, bold: null }
+  };
+  var PROFILE = {
+    title: { familyRole: "title", size: 22, align: "center", first: 0, line: 30, bold: false },
+    subtitle: { familyRole: "kai", size: 16, align: "center", first: 0, line: 30, bold: false },
+    recipient: { familyRole: "body", size: 16, align: "left", first: 0, line: 30, bold: null },
+    body: { familyRole: "body", size: 16, align: "both", first: 2, line: 30, bold: null },
+    heading_1: { familyRole: "hei", size: 16, align: "left", first: 2, line: 30, bold: false },
+    heading_2: { familyRole: "kai", size: 16, align: "left", first: 2, line: 30, bold: false },
+    heading_3: { familyRole: "body", size: 16, align: "left", first: 2, line: 30, bold: false },
+    heading_4: { familyRole: "body", size: 16, align: "left", first: 2, line: 30, bold: false },
+    attachment: { familyRole: "body", size: 16, align: "left", first: 0, line: 30, bold: null },
+    signature: { familyRole: "body", size: 16, align: "center", first: 0, line: 30, bold: null },
+    date: { familyRole: "body", size: 16, align: "center", first: 0, line: 30, bold: null },
+    other: { familyRole: "body", size: 16, align: "left", first: 0, line: 30, bold: null }
+  };
+  var BUILTIN_PROFILES = {
+    network_college: {
+      id: "network_college",
+      name: "网络学院文本材料格式规范（默认）",
+      page: { top: 1440, bottom: 1440, left: 1440, right: 1440, linePitch: 600 },
+      rules: PROFILE
+    },
+    gbt9704: {
+      id: "gbt9704",
+      name: "GB/T 9704-2012—内置授权字体版",
+      page: { top: 2098, bottom: 1984, left: 1587, right: 1474, linePitch: 579 },
+      rules: GBT_PROFILE
+    },
+    academic: {
+      id: "academic",
+      name: "学术论文常用格式（离线字体版）",
+      page: { top: 1417, bottom: 1417, left: 1417, right: 1417, linePitch: 480 },
+      rules: {
+        title: { familyRole: "hei", size: 18, align: "center", first: 0, line: 30, bold: true },
+        subtitle: { familyRole: "fallback", size: 12, align: "center", first: 0, line: 24, bold: false },
+        recipient: { familyRole: "fallback", size: 12, align: "left", first: 0, line: 24, bold: null },
+        body: { familyRole: "fallback", size: 12, align: "both", first: 2, line: 24, bold: null },
+        heading_1: { familyRole: "hei", size: 15, align: "left", first: 0, line: 26, bold: true },
+        heading_2: { familyRole: "hei", size: 14, align: "left", first: 0, line: 25, bold: true },
+        heading_3: { familyRole: "hei", size: 12, align: "left", first: 0, line: 24, bold: false },
+        heading_4: { familyRole: "fallback", size: 12, align: "left", first: 0, line: 24, bold: false },
+        attachment: { familyRole: "fallback", size: 12, align: "left", first: 0, line: 24, bold: null },
+        signature: { familyRole: "fallback", size: 12, align: "right", first: 0, line: 24, bold: null },
+        date: { familyRole: "fallback", size: 12, align: "right", first: 0, line: 24, bold: null },
+        other: { familyRole: "fallback", size: 12, align: "left", first: 0, line: 24, bold: null }
+      }
+    },
+    legal: {
+      id: "legal",
+      name: "法律文书常用格式（离线字体版）",
+      page: { top: 1701, bottom: 1417, left: 1701, right: 1417, linePitch: 520 },
+      rules: {
+        title: { familyRole: "fallback", size: 22, align: "center", first: 0, line: 32, bold: true },
+        subtitle: { familyRole: "fallback", size: 14, align: "center", first: 0, line: 26, bold: false },
+        recipient: { familyRole: "fallback", size: 14, align: "left", first: 0, line: 26, bold: null },
+        body: { familyRole: "fallback", size: 14, align: "both", first: 2, line: 26, bold: null },
+        heading_1: { familyRole: "hei", size: 14, align: "left", first: 0, line: 26, bold: false },
+        heading_2: { familyRole: "hei", size: 14, align: "left", first: 0, line: 26, bold: false },
+        heading_3: { familyRole: "fallback", size: 14, align: "left", first: 0, line: 26, bold: false },
+        heading_4: { familyRole: "fallback", size: 14, align: "left", first: 0, line: 26, bold: false },
+        attachment: { familyRole: "fallback", size: 14, align: "left", first: 0, line: 26, bold: null },
+        signature: { familyRole: "fallback", size: 14, align: "right", first: 0, line: 26, bold: null },
+        date: { familyRole: "fallback", size: 14, align: "right", first: 0, line: 26, bold: null },
+        other: { familyRole: "fallback", size: 14, align: "left", first: 0, line: 26, bold: null }
+      }
+    }
   };
   var OUTLINE_LEVELS = { heading_1: 0, heading_2: 1, heading_3: 2, heading_4: 3 };
 
@@ -336,14 +402,19 @@
     return "";
   }
 
-  function detectRole(text, index, total, paragraph) {
+  function detectRole(text, index, total, paragraph, context) {
     var value = text.trim();
     function headingText(maxLength) { return value.replace(/\s+/g, "").length <= maxLength && !/[。！？；;]/.test(value); }
     if (/^第[一二三四五六七八九十百零〇0-9]+节\s*/.test(value) && headingText(100)) return { role: "heading_2", confidence: 0.95 };
     if (/^第[一二三四五六七八九十百零〇0-9]+(?:章|部分|篇)\s*/.test(value) && headingText(100)) return { role: "heading_1", confidence: 0.95 };
+    var decimal = value.match(/^(\d{1,3}(?:\.\d{1,3}){1,3})(?:[.．、]|\s+|(?=[^\d.]))\s*/);
+    if (decimal && headingText(100)) {
+      var depth = Math.min(4, decimal[1].split(".").length);
+      return { role: "heading_" + depth, confidence: 0.96 };
+    }
     if (/^[一二三四五六七八九十百]+[、.．]/.test(value) && headingText(80)) return { role: "heading_1", confidence: 0.98 };
     if (/^[（(][一二三四五六七八九十百]+[）)]/.test(value) && headingText(80)) return { role: "heading_2", confidence: 0.98 };
-    if (/^\d+[.．、]/.test(value) && headingText(60)) return { role: "heading_3", confidence: 0.96 };
+    if (/^\d+(?:[.．、]|\s+)/.test(value) && headingText(80)) return { role: context && context.arabicTop ? "heading_1" : "heading_3", confidence: 0.96 };
     if (/^[（(]\d+[）)]/.test(value) && headingText(60)) return { role: "heading_4", confidence: 0.96 };
     if (/^(?:前言|引言|概述|概况|结语|结论|资料来源|参考资料|附录)$/.test(value)) return { role: "heading_1", confidence: 0.9 };
     var existingRole = existingOutlineRole(paragraph);
@@ -352,6 +423,14 @@
     if (/^附件\s*[:：]/.test(value)) return { role: "attachment", confidence: 0.98 };
     if (/^(?:\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?|[〇○零一二三四五六七八九十]{4}年)/.test(value)) return { role: "date", confidence: 0.95 };
     if (index < 8 && value.length <= 45 && /[:：]$/.test(value)) return { role: "recipient", confidence: 0.9 };
+    if (
+      index === 1 &&
+      value.length >= 4 &&
+      value.length <= 80 &&
+      context &&
+      context.visibleTexts &&
+      /[:：]$/.test(context.visibleTexts[index + 1] || "")
+    ) return { role: "subtitle", confidence: 0.9 };
     if (index === 1 && value.length >= 4 && value.length <= 80) return { role: "subtitle", confidence: 0.82 };
     if (index >= total - 5 && value.length <= 40 && /(单位|公司|委员会|人民政府|办公室|局|院|中心)$/.test(value)) return { role: "signature", confidence: 0.86 };
     return { role: "body", confidence: 0.88 };
@@ -368,7 +447,14 @@
     if (textNodes.length !== 1) return null;
     var oldText = textNodes[0].textContent || "";
     if (/https?:\/\/|\b[\w.+-]+@[\w.-]+\b|[A-Za-z]:\\/.test(oldText)) return null;
-    var newText = oldText;
+    var newText = oldText.replace(/^[ \t\u3000]+/, "");
+    var decimal = newText.match(/^(\d{1,3}(?:\.\d{1,3}){1,3})(?:[.．、]|\s+|(?=[^\d.]))\s*/);
+    if (role === "heading_1") {
+      newText = newText.replace(/^(\d{1,3})(?:[、.．]|\s+)\s*/, function (_all, value) { return chineseNumber(Number(value)) + "、"; });
+    }
+    if (role === "heading_2" && decimal) newText = "（" + chineseNumber(Number(decimal[1].split(".").pop())) + "）" + newText.slice(decimal[0].length);
+    if (role === "heading_3" && decimal) newText = Number(decimal[1].split(".").pop()) + "." + newText.slice(decimal[0].length);
+    if (role === "heading_4" && decimal) newText = "（" + Number(decimal[1].split(".").pop()) + "）" + newText.slice(decimal[0].length);
     if (role === "heading_1") newText = newText.replace(/^([一二三四五六七八九十百]+)[.．]/, "$1、");
     if (role === "heading_3") newText = newText.replace(/^(\d+)[、．]/, "$1.");
     if (role === "attachment") newText = newText.replace(/^附件\s*:/, "附件：");
@@ -379,6 +465,22 @@
       return { oldText: oldText, newText: newText };
     }
     return null;
+  }
+
+  function chineseNumber(value) {
+    var digits = "零一二三四五六七八九";
+    if (value < 10) return digits.charAt(value);
+    if (value < 100) {
+      var tens = Math.floor(value / 10), ones = value % 10;
+      return (tens === 1 ? "" : digits.charAt(tens)) + "十" + (ones ? digits.charAt(ones) : "");
+    }
+    if (value < 1000) {
+      var hundreds = Math.floor(value / 100), remainder = value % 100;
+      if (!remainder) return digits.charAt(hundreds) + "百";
+      if (remainder < 10) return digits.charAt(hundreds) + "百零" + digits.charAt(remainder);
+      return digits.charAt(hundreds) + "百" + chineseNumber(remainder);
+    }
+    return String(value);
   }
 
   function hasComplexContent(element) {
@@ -580,7 +682,7 @@
     formatRuns(paragraph, fonts[rule.familyRole], fonts.fallback, rule.size, rule.bold, findings, location);
   }
 
-  function applyPageGeometry(documentXml, findings) {
+  function applyPageGeometry(documentXml, findings, page) {
     if (documentXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "anchor").length) {
       findings.push(finding("warning", "page_geometry_preserved", "检测到锚定绘图，为避免红头、印章或浮动对象位移，页面参数保持原样"));
       return;
@@ -596,12 +698,12 @@
       }
       setW(pgSz, "w", 11906); setW(pgSz, "h", 16838); pgSz.removeAttributeNS(W, "orient");
       var pgMar = ensureDirect(sections[i], "pgMar");
-      setW(pgMar, "top", 2098); setW(pgMar, "bottom", 1984); setW(pgMar, "left", 1587); setW(pgMar, "right", 1474); setW(pgMar, "gutter", 0);
+      setW(pgMar, "top", page.top); setW(pgMar, "bottom", page.bottom); setW(pgMar, "left", page.left); setW(pgMar, "right", page.right); setW(pgMar, "gutter", 0);
       var grid = ensureDirect(sections[i], "docGrid");
-      setW(grid, "type", "linesAndChars"); setW(grid, "linePitch", 579); setW(grid, "charSpace", 0);
+      setW(grid, "type", "linesAndChars"); setW(grid, "linePitch", page.linePitch); setW(grid, "charSpace", 0);
       changed += 1;
     }
-    if (changed) findings.push(finding("info", "page_geometry", "已对 " + changed + " 个纵向节应用 A4 公文页面参数", "文档", "", true));
+    if (changed) findings.push(finding("info", "page_geometry", "已对 " + changed + " 个纵向节应用所选模板的 A4 页面参数", "文档", "", true));
   }
 
   function tableRows(table) { return directChildren(table, "tr"); }
@@ -625,12 +727,196 @@
     setW(marker, "val", "true");
   }
 
-  function formatTables(documentXml, fonts, findings) {
+  function preventRowSplit(row) {
+    var trPr = ensureDirect(row, "trPr", true);
+    var marker = ensureDirect(trPr, "cantSplit");
+    setW(marker, "val", "true");
+  }
+
+  function gridSpan(cell) {
+    var tcPr = directChild(cell, "tcPr");
+    var span = tcPr && directChild(tcPr, "gridSpan");
+    return Math.max(1, Number(span && getW(span, "val") || 1) || 1);
+  }
+
+  function gridBefore(row) {
+    var trPr = directChild(row, "trPr");
+    var before = trPr && directChild(trPr, "gridBefore");
+    return Math.max(0, Number(before && getW(before, "val") || 0) || 0);
+  }
+
+  function displayUnits(text) {
+    var units = 0;
+    String(text || "").replace(/\s+/g, "").split("").forEach(function (character) {
+      units += character.charCodeAt(0) > 255 ? 1 : 0.5;
+    });
+    return units;
+  }
+
+  function sectionUsableWidthForTable(documentXml, table, fallbackWidth) {
+    var sections = Array.prototype.slice.call(documentXml.getElementsByTagNameNS(W, "sectPr"));
+    var widths = sections.map(function (section) {
+      var pgSz = directChild(section, "pgSz"), pgMar = directChild(section, "pgMar");
+      var pageWidth = Number(pgSz && getW(pgSz, "w") || 0);
+      var left = Number(pgMar && getW(pgMar, "left") || 0);
+      var right = Number(pgMar && getW(pgMar, "right") || 0);
+      var gutter = Number(pgMar && getW(pgMar, "gutter") || 0);
+      return Math.max(1134, pageWidth - left - right - gutter) || fallbackWidth;
+    });
+    if (!widths.length) widths.push(fallbackWidth);
+    var body = documentXml.getElementsByTagNameNS(W, "body")[0];
+    if (!body || table.parentNode !== body) return fallbackWidth;
+    var sectionIndex = 0;
+    for (var i = 0; i < body.childNodes.length; i += 1) {
+      var child = body.childNodes[i];
+      if (child === table) return widths[Math.min(sectionIndex, widths.length - 1)] || fallbackWidth;
+      if (child.nodeType === 1 && child.localName === "p") {
+        var pPr = directChild(child, "pPr");
+        if (pPr && directChild(pPr, "sectPr")) sectionIndex += 1;
+      }
+    }
+    return fallbackWidth;
+  }
+
+  function tableFitMetrics(table, rows, usableWidth) {
+    var grid = directChild(table, "tblGrid");
+    var originalWidth = 0;
+    if (grid) directChildren(grid, "gridCol").forEach(function (column) {
+      originalWidth += Math.max(0, Number(getW(column, "w") || 0) || 0);
+    });
+    var gridCount = grid ? directChildren(grid, "gridCol").length : 0;
+    var columnCount = gridCount, maxCellUnits = 0;
+    rows.forEach(function (row) {
+      var count = gridBefore(row);
+      rowCells(row).forEach(function (cell) {
+        count += gridSpan(cell);
+        maxCellUnits = Math.max(maxCellUnits, displayUnits(visibleText(cell)));
+      });
+      columnCount = Math.max(columnCount, count);
+    });
+    var overflow = !!originalWidth && originalWidth > usableWidth;
+    var ultraWide = columnCount >= 10 || originalWidth > usableWidth * 1.35 ||
+      (columnCount >= 8 && maxCellUnits >= 24);
+    return {
+      columnCount: columnCount,
+      originalWidth: originalWidth,
+      maxCellUnits: maxCellUnits,
+      overflow: overflow,
+      ultraWide: ultraWide,
+      wide: overflow || ultraWide || columnCount >= 7
+    };
+  }
+
+  function makeTableInlineAndWrappable(table) {
+    var changed = 0, tblPr = ensureDirect(table, "tblPr", true);
+    if (directChild(tblPr, "tblpPr")) { removeDirect(tblPr, "tblpPr"); changed += 1; }
+    Array.prototype.slice.call(table.getElementsByTagNameNS(W, "tc")).forEach(function (cell) {
+      var tcPr = ensureDirect(cell, "tcPr", true);
+      ["noWrap", "tcFitText"].forEach(function (name) {
+        if (directChild(tcPr, name)) { removeDirect(tcPr, name); changed += 1; }
+      });
+    });
+    return changed;
+  }
+
+  function setTableGeometry(table, rows, usableWidth, compactLevel) {
+    var grid = directChild(table, "tblGrid");
+    var gridCount = grid ? directChildren(grid, "gridCol").length : 0;
+    var columnCount = gridCount;
+    rows.forEach(function (row) {
+      var count = gridBefore(row);
+      rowCells(row).forEach(function (cell) { count += gridSpan(cell); });
+      columnCount = Math.max(columnCount, count);
+    });
+    if (!columnCount) return { width: 0, columns: [] };
+
+    var weights = [], maxCellUnits = 0;
+    for (var wi = 0; wi < columnCount; wi += 1) weights.push(4);
+    rows.forEach(function (row) {
+      var position = gridBefore(row);
+      rowCells(row).forEach(function (cell) {
+        var span = gridSpan(cell);
+        var units = Math.max(1, displayUnits(visibleText(cell)));
+        maxCellUnits = Math.max(maxCellUnits, units);
+        var perColumn = Math.min(80, units) / span;
+        for (var ci = position; ci < Math.min(columnCount, position + span); ci += 1) {
+          weights[ci] = Math.max(weights[ci], perColumn);
+        }
+        position += span;
+      });
+    });
+
+    var widthRatio = Math.min(1, Math.max(0.65, 0.50 + 0.10 * columnCount + Math.min(0.25, maxCellUnits / 160)));
+    var targetWidth = Math.max(1, Math.round(usableWidth * widthRatio));
+    var minimumColumn = Math.min(900, Math.max(360, Math.floor(targetWidth / Math.max(1, columnCount * 3))));
+    var remaining = Math.max(0, targetWidth - minimumColumn * columnCount);
+    var totalWeight = weights.reduce(function (total, value) { return total + value; }, 0) || columnCount;
+    var widths = weights.map(function (weight) {
+      return minimumColumn + Math.round(remaining * weight / totalWeight);
+    });
+    widths[widths.length - 1] += targetWidth - widths.reduce(function (total, value) { return total + value; }, 0);
+
+    var tblPr = ensureDirect(table, "tblPr", true);
+    [
+      ["tblW", { type: "dxa", w: targetWidth }],
+      ["jc", { val: "center" }],
+      ["tblInd", { type: "dxa", w: 0 }],
+      ["tblLayout", { type: "fixed" }]
+    ].forEach(function (definition) {
+      removeDirect(tblPr, definition[0]);
+      var node = createW(table.ownerDocument, definition[0]);
+      Object.keys(definition[1]).forEach(function (name) { setW(node, name, definition[1][name]); });
+      tblPr.appendChild(node);
+    });
+    removeDirect(tblPr, "tblCellMar");
+    var cellMargins = createW(table.ownerDocument, "tblCellMar");
+    var verticalMargin = compactLevel >= 2 ? 35 : 60;
+    var horizontalMargin = compactLevel >= 2 ? 30 : compactLevel === 1 ? 50 : 80;
+    [["top", verticalMargin], ["left", horizontalMargin], ["bottom", verticalMargin], ["right", horizontalMargin]].forEach(function (item) {
+      var node = createW(table.ownerDocument, item[0]);
+      setW(node, "w", item[1]); setW(node, "type", "dxa");
+      cellMargins.appendChild(node);
+    });
+    tblPr.appendChild(cellMargins);
+
+    if (!grid) {
+      grid = createW(table.ownerDocument, "tblGrid");
+      var firstRow = directChildren(table, "tr")[0];
+      table.insertBefore(grid, firstRow || null);
+    } else {
+      while (grid.firstChild) grid.removeChild(grid.firstChild);
+    }
+    widths.forEach(function (width) {
+      var column = createW(table.ownerDocument, "gridCol");
+      setW(column, "w", width);
+      grid.appendChild(column);
+    });
+
+    rows.forEach(function (row) {
+      var position = gridBefore(row);
+      rowCells(row).forEach(function (cell) {
+        var span = gridSpan(cell), width = 0;
+        for (var ci = position; ci < Math.min(columnCount, position + span); ci += 1) width += widths[ci];
+        var tcPr = ensureDirect(cell, "tcPr", true);
+        removeDirect(tcPr, "tcW");
+        var tcW = createW(table.ownerDocument, "tcW");
+        setW(tcW, "type", "dxa"); setW(tcW, "w", width || targetWidth);
+        tcPr.insertBefore(tcW, tcPr.firstChild);
+        position += span;
+      });
+    });
+    return { width: targetWidth, columns: widths };
+  }
+
+  function formatTables(documentXml, fonts, findings, activeProfile, page) {
     var tables = Array.prototype.slice.call(documentXml.getElementsByTagNameNS(W, "tbl"));
     var topTables = tables.filter(function (table) { return !hasAncestor(table, "tbl", documentXml); });
+    var defaultUsableWidth = Math.max(1134, 11906 - Number(page.left || 0) - Number(page.right || 0));
     topTables.forEach(function (table, tableIndex) {
       var rows = tableRows(table);
-      var cols = rows.reduce(function (max, row) { return Math.max(max, rowCells(row).length); }, 0);
+      var usableWidth = sectionUsableWidthForTable(documentXml, table, defaultUsableWidth);
+      var fit = tableFitMetrics(table, rows, usableWidth);
+      var cols = fit.columnCount;
       var label = "表 " + (tableIndex + 1);
       if (rows.length === 1 && cols === 1) {
         findings.push(finding("warning", "table_layout_preserved", label + " 为单单元格布局框，已保持原样"));
@@ -640,32 +926,44 @@
         findings.push(finding("warning", "table_complex_preserved", label + " 含对象、域、修订或其他复杂结构，已保持原样；其他内容继续处理"));
         return;
       }
+      var compactLevel = fit.ultraWide ? 2 : fit.wide ? 1 : 0;
+      var releasedConstraints = makeTableInlineAndWrappable(table);
+      var geometry = setTableGeometry(table, rows, usableWidth, compactLevel);
       var maxChars = 0;
       rows.forEach(function (row) { rowCells(row).forEach(function (cell) { maxChars = Math.max(maxChars, visibleText(cell).replace(/\s+/g, "").length); }); });
       var dense = cols >= 5 || maxChars >= 80;
-      var size = dense ? 9 : 10.5;
+      var size = fit.ultraWide ? 8 : dense ? 9 : 10.5;
+      // Preserve the normal 15 pt rhythm unless the table is truly
+      // ultra-wide.  This avoids pulling the final data rows forward and
+      // orphaning a following signature date on an otherwise blank page.
+      var tableLineSpacing = fit.ultraWide ? Math.max(size + 3, Math.min(15, 12)) : 15;
       if (rows.length) markHeader(rows[0]);
       var exactHeights = table.getElementsByTagNameNS(W, "trHeight");
       for (var h = 0; h < exactHeights.length; h += 1) if (getW(exactHeights[h], "hRule") === "exact") setW(exactHeights[h], "hRule", "atLeast");
       rows.forEach(function (row, rowIndex) {
+        preventRowSplit(row);
         rowCells(row).forEach(function (cell, cellIndex) {
           var tcPr = ensureDirect(cell, "tcPr", true);
           removeDirect(tcPr, "vAlign");
           var valign = createW(cell.ownerDocument, "vAlign"); setW(valign, "val", "center"); tcPr.appendChild(valign);
           var isHeader = rowIndex === 0;
-          var font = isHeader ? fonts.hei : fonts.body;
+          var bodyRole = activeProfile.body && activeProfile.body.familyRole || "body";
+          var headerRole = activeProfile.heading_1 && activeProfile.heading_1.familyRole || "hei";
+          var font = isHeader ? fonts[headerRole] : fonts[bodyRole];
           var align = isHeader || shortCell(visibleText(cell)) ? "center" : "left";
           var paragraphs = Array.prototype.slice.call(cell.getElementsByTagNameNS(W, "p"));
           paragraphs.forEach(function (paragraph, paragraphIndex) {
-            var rule = { align: align, first: 0, line: 15 };
-            setParagraphFormat(paragraph, rule, align, 15);
-            formatRuns(paragraph, font, fonts.fallback, size, isHeader ? false : null, findings,
+            var rule = { align: align, first: 0, line: tableLineSpacing };
+            setParagraphFormat(paragraph, rule, align, tableLineSpacing);
+            formatRuns(paragraph, font, fonts.fallback, size, isHeader ? !!activeProfile.heading_1.bold : null, findings,
               label + " 第 " + (rowIndex + 1) + " 行第 " + (cellIndex + 1) + " 列第 " + (paragraphIndex + 1) + " 段");
           });
         });
       });
-      findings.push(finding("info", "table_formatted", label + "（" + rows.length + " 行×" + cols + " 列）已规范表头、表体字体、字号、对齐、段距和垂直居中；结构和内容保持不变", "文档", "", true));
-      if (dense) findings.push(finding("warning", "table_dense", label + " 列数较多或含长文本，表内字号已安全降至 9 磅", "文档", "", true));
+      findings.push(finding("info", "table_formatted", label + "（" + rows.length + " 行×" + cols + " 列）已按所在页面的实际版心宽度计算，水平居中并安全调整为 " + (geometry.width / 567).toFixed(1) + " 厘米宽；表内段落已清除首行、悬挂及左右缩进，同时规范字体、字号、对齐、段距和垂直居中；数据行已设置为不跨页拆分；合并、边框、底纹及内容保持不变" + (releasedConstraints ? "，并解除 " + releasedConstraints + " 处浮动/强制不换行设置" : ""), "文档", "", true));
+      if (fit.overflow) findings.push(finding("warning", "table_width_fitted", label + " 原始宽度约 " + (fit.originalWidth / 567).toFixed(1) + " 厘米，超过本节 " + (usableWidth / 567).toFixed(1) + " 厘米版心，现已完整压缩至版心内并允许单元格自动换行", "文档", "", true));
+      if (fit.ultraWide) findings.push(finding("warning", "table_ultra_wide_compacted", label + " 属于超宽表格，已使用全部版心宽度、紧凑单元格边距和 " + size.toFixed(1) + " 磅最低可读字号；内容未删减", "文档", "", true));
+      if (dense) findings.push(finding("warning", "table_dense", label + " 列数较多或含长文本，表内字号已安全降至 " + size.toFixed(1) + " 磅", "文档", "", true));
     });
   }
 
@@ -850,8 +1148,8 @@
       var level = item.severity === "error" ? "错误" : (item.severity === "warning" ? "提示" : "信息");
       return "<tr><td class='" + item.severity + "'>" + level + "</td><td>" + escapeHtml(item.location) + "</td><td>" + escapeHtml(item.message) + "</td><td>" + escapeHtml(item.excerpt) + "</td><td>" + (item.applied ? "已修改" : "未修改") + "</td></tr>";
     }).join("");
-    var profileName = result.templateName ? "标准样稿模板：" + result.templateName : "GB/T 9704-2012—内置授权字体静态网页版 v1.2.0";
-    return "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>公文格式检查报告</title><style>body{font-family:Microsoft YaHei,Arial,sans-serif;margin:0;background:#f3f6fa;color:#13233b}.wrap{max-width:1120px;margin:28px auto;padding:0 18px}.card{background:white;border:1px solid #dce4ee;border-radius:16px;padding:24px;margin-bottom:18px}h1{margin-top:0}.ok{color:#167653}.warning{color:#a15c07}.error{color:#b42318}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid #e4e9f0;padding:10px;text-align:left;vertical-align:top}th{background:#f6f8fb}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric{background:#f6f8fb;border-radius:12px;padding:14px}.metric b{display:block;font-size:22px;margin-top:5px}@media(max-width:760px){.grid{grid-template-columns:1fr 1fr}table{display:block;overflow:auto}}</style></head><body><div class='wrap'><div class='card'><h1>公文格式检查报告</h1><h2 class='ok'>处理成功</h2><p>本报告完全在本地浏览器生成，不包含整篇正文。</p></div><div class='card grid'><div class='metric'>识别文种<b>" + escapeHtml(result.documentType) + "</b></div><div class='metric'>执行修改<b>" + result.changedCount + "</b></div><div class='metric'>提示数量<b>" + result.warningCount + "</b></div><div class='metric'>输出大小<b>" + (result.outputBlob.size / 1024 / 1024).toFixed(1) + " MB</b></div></div><div class='card'><h2>文件信息</h2><p><b>原文件：</b>" + escapeHtml(result.sourceName) + "</p><p><b>源文件 SHA-256：</b>" + escapeHtml(result.sourceSha256) + "</p><p><b>格式方案：</b>" + escapeHtml(profileName) + "</p><p><b>字体名称说明：</b>方正小标宋_GBK 的字体内部名称为 FZXiaoBiaoSong-B05，方正仿宋_GBK 的内部名称为 FZFangSong-Z02；Word 2003/WPS 可能显示内部名称，但嵌入的仍是同一份用户提供字体。</p><p><b>说明：</b>一级至四级标题已写入对应大纲级别；已有页眉页脚和页码保持原样，静态版不新建或重排页码。</p></div><div class='card'><h2>处理记录</h2><table><thead><tr><th>级别</th><th>位置</th><th>说明</th><th>短文本定位</th><th>状态</th></tr></thead><tbody>" + rows + "</tbody></table></div></div></body></html>";
+    var profileName = result.templateName ? "标准样稿模板：" + result.templateName : result.profileName;
+    return "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>公文格式检查报告</title><style>body{font-family:Microsoft YaHei,Arial,sans-serif;margin:0;background:#f3f6fa;color:#13233b}.wrap{max-width:1120px;margin:28px auto;padding:0 18px}.card{background:white;border:1px solid #dce4ee;border-radius:16px;padding:24px;margin-bottom:18px}h1{margin-top:0}.ok{color:#167653}.warning{color:#a15c07}.error{color:#b42318}table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid #e4e9f0;padding:10px;text-align:left;vertical-align:top}th{background:#f6f8fb}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric{background:#f6f8fb;border-radius:12px;padding:14px}.metric b{display:block;font-size:22px;margin-top:5px}@media(max-width:760px){.grid{grid-template-columns:1fr 1fr}table{display:block;overflow:auto}}</style></head><body><div class='wrap'><div class='card'><h1>公文格式检查报告</h1><h2 class='ok'>处理成功</h2><p>本报告完全在本地浏览器生成，不包含整篇正文。</p></div><div class='card grid'><div class='metric'>识别文种<b>" + escapeHtml(result.documentType) + "</b></div><div class='metric'>执行修改<b>" + result.changedCount + "</b></div><div class='metric'>提示数量<b>" + result.warningCount + "</b></div><div class='metric'>输出大小<b>" + (result.outputBlob.size / 1024 / 1024).toFixed(1) + " MB</b></div></div><div class='card'><h2>文件信息</h2><p><b>原文件：</b>" + escapeHtml(result.sourceName) + "</p><p><b>源文件 SHA-256：</b>" + escapeHtml(result.sourceSha256) + "</p><p><b>格式方案：</b>" + escapeHtml(profileName) + "</p><p><b>字体名称说明：</b>网络学院默认方案的正文、三级和四级标题、附件及署名日期使用单独内置的仿宋_GB2312（内部字体族 FangSong_GB2312），不再使用方正仿宋_GBK；Word 2003/WPS 可通过两种名称匹配同一份嵌入字体。</p><p><b>说明：</b>一级至四级标题已写入对应大纲级别；普通数据表已居中、限制在版心内且表内无首行缩进；已有页眉页脚和页码保持原样，静态版不新建或重排页码。</p></div><div class='card'><h2>处理记录</h2><table><thead><tr><th>级别</th><th>位置</th><th>说明</th><th>短文本定位</th><th>状态</th></tr></thead><tbody>" + rows + "</tbody></table></div></div></body></html>";
   }
 
   async function inspect(file) {
@@ -916,7 +1214,7 @@
     };
   }
 
-  async function process(inspection, overrideType, template, progress) {
+  async function process(inspection, overrideType, template, progress, profileId) {
     if (typeof template === "function") { progress = template; template = null; }
     if (!global.GONGWEN_PRIVATE_FONTS || !global.GONGWEN_PRIVATE_FONTS.ready) throw new Error("内置授权字体包不可用");
     if (template && template.ready === false) throw new Error("标准样稿所用字体未全部内置：" + (template.unresolvedFonts || []).join("、"));
@@ -930,7 +1228,17 @@
     var analysis = buildAnalysis(inspection.file.name, documentXml);
     if (overrideType) analysis.documentType = overrideType;
     var findings = [];
-    var activeProfile = template && template.profile ? template.profile : PROFILE;
+    var selectedProfile = BUILTIN_PROFILES[profileId] || BUILTIN_PROFILES.network_college;
+    var activeProfile = template && template.profile ? template.profile : selectedProfile.rules;
+    if (!template && selectedProfile.id === "network_college") {
+      if (!fonts.template_fangsong_gb2312) {
+        throw new Error("网络学院默认方案缺少必需的内置字体：仿宋_GB2312");
+      }
+      activeProfile = JSON.parse(JSON.stringify(activeProfile));
+      ["recipient", "body", "heading_3", "heading_4", "attachment", "signature", "date", "other"].forEach(function (role) {
+        activeProfile[role].familyRole = "template_fangsong_gb2312";
+      });
+    }
     if (template && template.name) {
       findings.push(finding("info", "standard_template_used", "已采用标准样稿模板：" + template.name + "（源文件 SHA-256 " + String(template.sha256 || "").slice(0, 16) + "）", "文档", "", true));
       (template.warnings || []).forEach(function (message) { findings.push(finding("warning", "standard_template_warning", message)); });
@@ -938,12 +1246,20 @@
     if (analysis.tableCount) findings.push(finding("info", "tables_detected", "检测到 " + analysis.tableCount + " 个表格；普通数据表执行安全规范化，布局表和复杂表保持原样"));
     analysis.protectedItems.forEach(function (name) { if (name.indexOf("表格") !== 0) findings.push(finding("warning", "protected_feature", "检测到" + name + "，静态版不会执行或重排")); });
     findings.push(finding("warning", "page_number_preserved", "已有页眉页脚和页码保持原样；静态版首版不新建或重排页码"));
-    applyPageGeometry(documentXml, findings);
+    applyPageGeometry(documentXml, findings, selectedProfile.page);
     var paragraphs = collectTopParagraphs(documentXml);
     var nonEmpty = paragraphs.filter(function (item) { return item.text.trim(); });
+    var visibleTexts = nonEmpty.map(function (item) { return item.text.trim(); });
+    var hasDecimal = visibleTexts.some(function (value) { return /^\d{1,3}(?:\.\d{1,3}){1,3}(?:[.．、]|\s+|(?=[^\d.]))/.test(value); });
+    var hasChinese = visibleTexts.some(function (value) { return /^[一二三四五六七八九十百]+[、.．]|^[（(][一二三四五六七八九十百]+[）)]/.test(value); });
+    var shortArabic = visibleTexts.filter(function (value) { return /^\d+(?:[.．、]|\s+)/.test(value) && value.replace(/\s+/g, "").length <= 80 && !/[。！？；;]/.test(value); }).length;
+    var roleContext = {
+      arabicTop: hasDecimal || (!hasChinese && shortArabic >= 2),
+      visibleTexts: visibleTexts
+    };
     if (progress) progress(30, "正文排版");
     nonEmpty.forEach(function (item, roleIndex) {
-      var roleInfo = detectRole(item.text, roleIndex, nonEmpty.length, item.element);
+      var roleInfo = detectRole(item.text, roleIndex, nonEmpty.length, item.element, roleContext);
       var location = "第 " + (item.index + 1) + " 段";
       if (hasComplexContent(item.element)) {
         findings.push(finding("warning", "paragraph_complex_preserved", "段落含图片、文本框、域或其他复杂结构，已保持原样", location, item.text));
@@ -958,7 +1274,7 @@
       }
     });
     if (progress) progress(55, "表格规范化");
-    formatTables(documentXml, fonts, findings);
+    formatTables(documentXml, fonts, findings, activeProfile, selectedProfile.page);
     zip.file("word/document.xml", serializeXml(documentXml));
     if (progress) progress(68, "嵌入字体");
     await embedFonts(zip, fonts, findings, activeProfile);
@@ -974,7 +1290,8 @@
       confidence: analysis.confidence,
       findings: findings,
       outputBlob: outputBlob,
-      outputName: fileStem(inspection.file.name) + "_已规范.docx"
+      outputName: fileStem(inspection.file.name) + "_已规范.docx",
+      profileName: selectedProfile.name + "（静态网页版 v1.3.4）"
     };
     result.templateName = template && template.name ? template.name : "";
     result.changedCount = findings.filter(function (item) { return item.applied; }).length;
@@ -987,12 +1304,13 @@
   }
 
   global.GongwenEngine = {
-    version: "1.2.0",
+    version: "1.3.4",
+    builtInProfiles: Object.keys(BUILTIN_PROFILES).map(function (key) { return { id: BUILTIN_PROFILES[key].id, name: BUILTIN_PROFILES[key].name }; }),
     inspect: inspect,
     inspectTemplate: inspectTemplate,
     process: process,
     reportHtml: reportHtml,
     limits: { sourceBytes: MAX_SOURCE, expandedBytes: MAX_EXPANDED, entries: MAX_ENTRIES },
-    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
+    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
   };
 })(typeof window !== "undefined" ? window : globalThis);

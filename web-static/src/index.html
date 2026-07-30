@@ -34,13 +34,18 @@
       <aside class="side-panel">
         <div class="panel-block">
           <span class="label">格式方案</span>
-          <strong>GB/T 9704-2012—内置授权字体版</strong>
-          <small>标题、正文、一级标题、二级标题及缺字备用字体均随页面内置；四级标题同步生成大纲层级</small>
+          <select id="profileSelect" class="profile-select" aria-label="选择格式方案">
+            <option value="network_college">网络学院文本材料格式规范（默认）</option>
+            <option value="gbt9704">GB/T 9704-2012—内置授权字体版</option>
+            <option value="academic">学术论文常用格式（离线字体版）</option>
+            <option value="legal">法律文书常用格式（离线字体版）</option>
+          </select>
+          <small id="profileDescription">常规页边距、固定30磅行距；正文及一级至四级标题均首行缩进2字符</small>
         </div>
         <div class="panel-block">
           <span class="label">标准样稿模板</span>
           <input id="templateInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-          <div id="templateStatus" class="status-line pending">当前使用内置国标方案</div>
+          <div id="templateStatus" class="status-line pending">当前使用网络学院默认方案</div>
           <div class="template-actions">
             <button id="templateButton" class="secondary" type="button">导入标准说明 DOCX</button>
             <button id="templateClearButton" class="text-button" type="button" hidden>恢复内置方案</button>
@@ -84,7 +89,29 @@
     </section>
   </main>
 
-  <footer>静态网页版 v1.2.0 · 支持标准样稿模板 · 支持 IE 11、旧版 Edge 和当前浏览器</footer>
+  <footer>静态网页版 v1.3.5 · 默认网络学院文本材料格式规范 · 支持 IE 11、旧版 Edge 和当前浏览器
+    <span id="personalNote" class="personal-note" tabindex="0" role="button" aria-haspopup="dialog" aria-label="开发者留言；点击进入管理员设置" title="悬停查看留言，点击进入管理员设置">
+      <span class="xiaoyao-flight" aria-hidden="true"><img src="assets/li-xiaoyao-chibi.png" alt=""></span>
+      <span class="info-glyph" aria-hidden="true">ⓘ</span>
+      <span id="personalNoteText" role="tooltip">欢迎大家悄悄的用，请勿转发和传播，感谢反馈bug及优化建议</span>
+    </span>
+  </footer>
+
+  <div id="adminBackdrop" class="admin-backdrop" hidden>
+    <section class="admin-dialog" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
+      <h2 id="adminTitle">管理悬停留言</h2>
+      <p>验证管理员密码后，可修改当前电脑显示的悬停文字。</p>
+      <label for="adminPassword">管理员密码</label>
+      <input id="adminPassword" type="password" autocomplete="current-password">
+      <label for="adminNoteInput">悬停文字</label>
+      <textarea id="adminNoteInput" rows="4" maxlength="200"></textarea>
+      <div id="adminStatus" class="admin-status" aria-live="polite"></div>
+      <div class="admin-actions">
+        <button id="adminCancelButton" class="text-button" type="button">取消</button>
+        <button id="adminSaveButton" class="primary" type="button">验证并保存</button>
+      </div>
+    </section>
+  </div>
   <script src="compat-bootstrap.js"></script>
   <script src="vendor/promise-polyfill.min.js"></script>
   <script src="vendor/jszip.min.js"></script>

@@ -1,13 +1,14 @@
 param(
     [string]$LicensedPack = "",
     [string]$Python = "",
-    [string]$Node = ""
+    [string]$Node = "",
+    [int]$MaxPackageMB = 80
 )
 
 $ErrorActionPreference = "Stop"
 $WebRoot = Split-Path -Parent $PSScriptRoot
 $ProjectRoot = Split-Path -Parent $WebRoot
-$Version = "1.2.0"
+$Version = "1.3.5"
 $DistParent = Join-Path $ProjectRoot "dist-web"
 $DistRoot = Join-Path $DistParent "gongwen-formatter-static-web-v$Version-private"
 $ZipPath = Join-Path $DistParent "gongwen-formatter-static-web-v$Version-private.zip"
@@ -28,6 +29,7 @@ $ResolvedRoot = [System.IO.Path]::GetFullPath($DistRoot)
 if (-not $ResolvedRoot.StartsWith($ResolvedParent, [System.StringComparison]::OrdinalIgnoreCase)) { throw "Unsafe output path." }
 if (Test-Path -LiteralPath $DistRoot) { Remove-Item -LiteralPath $DistRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $DistRoot "vendor") | Out-Null
+Copy-Item -LiteralPath (Join-Path $WebRoot "src\assets") -Destination (Join-Path $DistRoot "assets") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $WebRoot "src\index.html") -Destination $DistRoot
 Copy-Item -LiteralPath (Join-Path $WebRoot "src\styles.css") -Destination $DistRoot
 Copy-Item -LiteralPath (Join-Path $WebRoot "src\styles-legacy.css") -Destination $DistRoot
@@ -39,6 +41,7 @@ Copy-Item -LiteralPath (Join-Path $WebRoot "node_modules\jszip\LICENSE.markdown"
 Copy-Item -LiteralPath (Join-Path $WebRoot "node_modules\lie\dist\lie.polyfill.min.js") -Destination (Join-Path $DistRoot "vendor\promise-polyfill.min.js")
 Copy-Item -LiteralPath (Join-Path $WebRoot "node_modules\lie\license.md") -Destination (Join-Path $DistRoot "vendor\LICENSE-Promise-Polyfill.md")
 Copy-Item -LiteralPath (Join-Path $WebRoot "README.md") -Destination (Join-Path $DistRoot "README.md")
+Copy-Item -LiteralPath (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $DistRoot "THIRD_PARTY_NOTICES.md")
 
 $Fallback = Join-Path $ProjectRoot "src\gongwen_formatter\assets\fonts\GongwenAssistantSerif-SemiBold.ttf"
 $FontBundleArguments = @(
@@ -69,5 +72,9 @@ $Hashes = Get-ChildItem -LiteralPath $DistRoot -Recurse -File | ForEach-Object {
 $Hashes | ConvertTo-Json | Set-Content -LiteralPath $ManifestPath -Encoding UTF8
 if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
 Compress-Archive -LiteralPath $DistRoot -DestinationPath $ZipPath -CompressionLevel Optimal
+$ReleaseSize = (Get-Item -LiteralPath $ZipPath).Length
+if ($ReleaseSize -gt ($MaxPackageMB * 1MB)) {
+    throw "Static web package exceeds $MaxPackageMB MB: $([Math]::Round($ReleaseSize / 1MB, 2)) MB"
+}
 Write-Output "Static web build completed: $DistRoot"
-Write-Output "Package: $ZipPath"
+Write-Output "Package: $ZipPath ($([Math]::Round($ReleaseSize / 1MB, 2)) MB)"

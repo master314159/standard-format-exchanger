@@ -12,7 +12,8 @@ from docx.shared import Pt
 from helpers import make_sample_docx
 from gongwen_formatter.analyzer import analyze_document
 from gongwen_formatter.models import DocumentType, ParagraphRole
-from gongwen_formatter.normalizer import normalize_chinese_punctuation, normalize_date, normalize_heading_prefix
+from gongwen_formatter.normalizer import normalize_chinese_punctuation, normalize_date, normalize_heading_prefix, normalize_text
+from gongwen_formatter.profile import load_builtin_profile
 
 
 class AnalyzerNormalizerTests(unittest.TestCase):
@@ -35,6 +36,12 @@ class AnalyzerNormalizerTests(unittest.TestCase):
         self.assertEqual(normalize_heading_prefix("一.任务", ParagraphRole.HEADING_1), "一、任务")
         self.assertEqual(normalize_heading_prefix("(一)任务", ParagraphRole.HEADING_2), "（一）任务")
         self.assertEqual(normalize_heading_prefix("1、任务", ParagraphRole.HEADING_3), "1.任务")
+        self.assertEqual(normalize_heading_prefix("1、一级内容", ParagraphRole.HEADING_1), "一、一级内容")
+        self.assertEqual(normalize_heading_prefix("3.2 二级内容", ParagraphRole.HEADING_2), "（二）二级内容")
+        self.assertEqual(normalize_heading_prefix("3.2.4 三级内容", ParagraphRole.HEADING_3), "4.三级内容")
+        self.assertEqual(normalize_heading_prefix("3.2.4.1 四级内容", ParagraphRole.HEADING_4), "（1）四级内容")
+        rules = load_builtin_profile().normalization
+        self.assertEqual(normalize_text("\t　　正文内容", ParagraphRole.BODY, rules), "正文内容")
 
     def test_centered_second_title_line_is_high_confidence(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -48,8 +55,39 @@ class AnalyzerNormalizerTests(unittest.TestCase):
             document.add_paragraph("一、模型定位")
             document.save(str(path))
             analysis = analyze_document(path)
-            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.TITLE)
+            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.SUBTITLE)
             self.assertGreaterEqual(analysis.paragraphs[1].confidence, 0.85)
+
+    def test_misaligned_subtitle_before_recipient_is_recognized(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "misaligned-subtitle.docx"
+            document = Document()
+            document.add_paragraph("关于开展测试工作的通知")
+            document.add_paragraph("多类型文档转换与版式核验")
+            document.add_paragraph("各部门、各单位：")
+            document.add_paragraph("根据安排，现将有关事项通知如下。")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.TITLE)
+            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.SUBTITLE)
+            self.assertGreaterEqual(analysis.paragraphs[1].confidence, 0.85)
+            self.assertEqual(analysis.paragraphs[2].role, ParagraphRole.RECIPIENT)
+
+    def test_centered_generic_first_line_is_high_confidence_title(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "generic-centered-title.docx"
+            document = Document()
+            title = document.add_paragraph("合并单元格与附件格式测试材料")
+            title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            document.add_paragraph("本材料用于验证普通文档格式转换。")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.TITLE)
+            self.assertGreaterEqual(analysis.paragraphs[0].confidence, 0.85)
 
     def test_article_sections_and_existing_heading_styles_are_recognized(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -79,6 +117,88 @@ class AnalyzerNormalizerTests(unittest.TestCase):
             analysis = analyze_document(path)
             self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.BODY)
             self.assertEqual(analysis.paragraphs[2].role, ParagraphRole.BODY)
+
+    def test_markdown_headings_from_wps_conversion_become_outline_roles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "markdown-headings.docx"
+            document = Document()
+            document.add_paragraph("# 功能清单")
+            document.add_paragraph("## 1. 文档安全")
+            document.add_paragraph("### 1.1 输入校验")
+            document.add_paragraph("#### 注意事项")
+            document.add_paragraph("- 这是普通正文列表。")
+            document.save(str(path))
+            analysis = analyze_document(path)
+            self.assertEqual(
+                [item.role for item in analysis.paragraphs],
+                [
+                    ParagraphRole.TITLE,
+                    ParagraphRole.HEADING_1,
+                    ParagraphRole.HEADING_2,
+                    ParagraphRole.HEADING_3,
+                    ParagraphRole.BODY,
+                ],
+            )
+            self.assertTrue(all(item.confidence >= 0.85 for item in analysis.paragraphs[:4]))
+            self.assertEqual(normalize_heading_prefix("# 功能清单", ParagraphRole.TITLE), "功能清单")
+            self.assertEqual(normalize_heading_prefix("## 1. 文档安全", ParagraphRole.HEADING_1), "一、文档安全")
+
+    def test_decimal_outline_and_arabic_top_level_are_recognized_as_a_hierarchy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "decimal-outline.docx"
+            document = Document()
+            document.add_paragraph("培训体系建设方案")
+            document.add_paragraph("1、现有岗位资格培训情况")
+            document.add_paragraph("1.1 全面梳理通用管理角色")
+            document.add_paragraph("1.2 系统归集角色对应业务场景")
+            document.add_paragraph("2、构建干部职工能力模型")
+            document.add_paragraph("3.1 干部及一般管理人员")
+            document.add_paragraph("3.2.1 技术型专家及一般技术人员")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(
+                [item.role for item in analysis.paragraphs[1:]],
+                [
+                    ParagraphRole.HEADING_1,
+                    ParagraphRole.HEADING_2,
+                    ParagraphRole.HEADING_2,
+                    ParagraphRole.HEADING_1,
+                    ParagraphRole.HEADING_2,
+                    ParagraphRole.HEADING_3,
+                ],
+            )
+            self.assertTrue(all(item.confidence >= 0.85 for item in analysis.paragraphs[1:]))
+
+    def test_space_separated_arabic_top_level_is_recognized_with_decimal_children(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "space-decimal-outline.docx"
+            document = Document()
+            document.add_paragraph("测试报告")
+            document.add_paragraph("1 主要进展")
+            document.add_paragraph("1.1 结构识别")
+            document.add_paragraph("1.1.1 字体处理")
+            document.add_paragraph("2 下一步安排")
+            document.add_paragraph("2.1 扩大测试")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(
+                [item.role for item in analysis.paragraphs[1:]],
+                [
+                    ParagraphRole.HEADING_1,
+                    ParagraphRole.HEADING_2,
+                    ParagraphRole.HEADING_3,
+                    ParagraphRole.HEADING_1,
+                    ParagraphRole.HEADING_2,
+                ],
+            )
+            self.assertEqual(
+                normalize_heading_prefix("1 主要进展", ParagraphRole.HEADING_1),
+                "一、主要进展",
+            )
 
 
 if __name__ == "__main__":

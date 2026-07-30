@@ -111,6 +111,7 @@
   },
   "styles": {
     "title": {"font_role": "title", "size_pt": 22, "alignment": "center", "line_spacing_pt": 28.95},
+    "subtitle": {"font_role": "kai", "size_pt": 16, "alignment": "center", "line_spacing_pt": 28.95},
     "recipient": {"font_role": "body", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95},
     "body": {"font_role": "body", "size_pt": 16, "alignment": "justify", "first_line_chars": 2, "line_spacing_pt": 28.95},
     "heading_1": {"font_role": "hei", "size_pt": 16, "alignment": "left", "line_spacing_pt": 28.95},

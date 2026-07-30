@@ -17,7 +17,10 @@ from .models import (
 H1_RE = re.compile(r"^[一二三四五六七八九十百]+[、．.]\s*")
 H2_RE = re.compile(r"^[（(][一二三四五六七八九十百]+[）)]\s*")
 H3_RE = re.compile(r"^\d{1,3}[.．、]\s*")
+ARABIC_HEADING_RE = re.compile(r"^\d{1,3}(?:[.．、]|\s+)\s*")
 H4_RE = re.compile(r"^[（(]\d{1,3}[）)]\s*")
+DECIMAL_HEADING_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){1,3})(?:[.．、]|\s+|(?=[^\d.]))\s*")
+MARKDOWN_HEADING_RE = re.compile(r"^(#{1,4})[ \t]+(.+?)\s*$")
 SECTION_H1_RE = re.compile(r"^第[一二三四五六七八九十百零〇0-9]+(?:章|部分|篇)\s*")
 SECTION_H2_RE = re.compile(r"^第[一二三四五六七八九十百零〇0-9]+节\s*")
 COMMON_H1_RE = re.compile(r"^(?:前言|引言|概述|概况|结语|结论|资料来源|参考资料|附录)$")
@@ -89,14 +92,39 @@ def _title_score(paragraph, visible_rank, document_type):
     max_size = max((run.font.size.pt for run in paragraph.runs if run.font.size), default=0)
     if max_size >= 18:
         score += 0.12
-    # A two-line centered title is common in official documents. The second
-    # line should not be left at its source formatting merely because the
-    # document type is generic.
-    if visible_rank == 1 and paragraph.alignment == WD_ALIGN_PARAGRAPH.CENTER and max_size >= 18:
-        score += 0.16
     if document_type != DocumentType.GENERIC and document_type.value in text:
         score += 0.28
     return min(score, 0.99)
+
+
+def _paragraph_is_centered(paragraph):
+    if paragraph.alignment == WD_ALIGN_PARAGRAPH.CENTER:
+        return True
+    try:
+        return paragraph.style.paragraph_format.alignment == WD_ALIGN_PARAGRAPH.CENTER
+    except (AttributeError, TypeError):
+        return False
+
+
+def _looks_like_subtitle(paragraph, text, visible_rank, first_role, next_text):
+    if first_role != ParagraphRole.TITLE or visible_rank not in (1, 2):
+        return False
+    compact = re.sub(r"\s+", "", text)
+    if not compact or len(compact) > 60:
+        return False
+    if text.endswith(("：", ":")) or re.search(r"[。！？；;]$", compact):
+        return False
+    if "副标题" in compact:
+        return True
+    if _paragraph_is_centered(paragraph):
+        return True
+    if visible_rank == 1 and _looks_like_recipient(next_text or "", visible_rank + 1):
+        return True
+    # A source subtitle can itself be misaligned.  A short, non-sentence line
+    # immediately below the title and followed by a substantially longer
+    # introductory paragraph is still a strong subtitle signal.
+    next_compact = re.sub(r"\s+", "", next_text or "")
+    return visible_rank == 1 and len(next_compact) >= max(30, len(compact) * 2)
 
 
 def _looks_like_recipient(text, visible_rank):
@@ -159,8 +187,30 @@ def analyze_document(path, inspection=None):
     doc_type, type_confidence = detect_document_type(document)
     visible_indices = [index for index, paragraph in enumerate(document.paragraphs) if paragraph.text.strip()]
     visible_rank = {index: rank for rank, index in enumerate(visible_indices)}
+    first_visible_text = document.paragraphs[visible_indices[0]].text.strip() if visible_indices else ""
+    first_markdown = MARKDOWN_HEADING_RE.match(first_visible_text)
+    markdown_document_title = bool(first_markdown and len(first_markdown.group(1)) == 1)
     last_nonempty = visible_indices[-1] if visible_indices else -1
     result = DocumentAnalysis(path, doc_type, type_confidence)
+    visible_texts = [document.paragraphs[index].text.strip() for index in visible_indices]
+    has_decimal_hierarchy = any(
+        DECIMAL_HEADING_RE.match(text) and _looks_like_heading_text(text, 100)
+        for text in visible_texts
+    )
+    has_official_chinese_hierarchy = any(
+        (H1_RE.match(text) or H2_RE.match(text)) and _looks_like_heading_text(text, 100)
+        for text in visible_texts
+    )
+    short_arabic_headings = sum(
+        bool(ARABIC_HEADING_RE.match(text) and _looks_like_heading_text(text, 80))
+        for text in visible_texts
+    )
+    # Generic reports and training materials frequently use 1、/2、 followed
+    # by 1.1/1.2.1.  In that numbering system the integer item is level one,
+    # rather than the level-three item used by GB/T 9704 official documents.
+    arabic_integer_is_top_level = has_decimal_hierarchy or (
+        not has_official_chinese_hierarchy and short_arabic_headings >= 2
+    )
 
     date_indices = set()
     for index, paragraph in enumerate(document.paragraphs):
@@ -178,6 +228,7 @@ def analyze_document(path, inspection=None):
         role = ParagraphRole.BODY
         confidence = 0.84
         existing_outline_role = _existing_outline_role(paragraph)
+        markdown_heading = MARKDOWN_HEADING_RE.match(text)
 
         if index in date_indices:
             role, confidence = ParagraphRole.DATE, 0.96
@@ -185,18 +236,43 @@ def analyze_document(path, inspection=None):
             role, confidence = ParagraphRole.SIGNATURE, 0.86
         elif ATTACHMENT_RE.match(text):
             role, confidence = ParagraphRole.ATTACHMENT, 0.96
+        elif markdown_heading is not None:
+            markdown_level = len(markdown_heading.group(1))
+            if rank == 0 and markdown_level == 1:
+                role, confidence = ParagraphRole.TITLE, 0.98
+            else:
+                heading_level = markdown_level - 1 if markdown_document_title else markdown_level
+                heading_level = min(4, max(1, heading_level))
+                role = (
+                    ParagraphRole.HEADING_1,
+                    ParagraphRole.HEADING_2,
+                    ParagraphRole.HEADING_3,
+                    ParagraphRole.HEADING_4,
+                )[heading_level - 1]
+                confidence = 0.97
         elif SECTION_H2_RE.match(text) and _looks_like_heading_text(text, 100):
             role, confidence = ParagraphRole.HEADING_2, 0.95
         elif SECTION_H1_RE.match(text) and _looks_like_heading_text(text, 100):
             role, confidence = ParagraphRole.HEADING_1, 0.95
+        elif DECIMAL_HEADING_RE.match(text) and _looks_like_heading_text(text, 100):
+            decimal = DECIMAL_HEADING_RE.match(text).group(1)
+            depth = min(4, len(decimal.split(".")))
+            role = (
+                ParagraphRole.HEADING_1,
+                ParagraphRole.HEADING_2,
+                ParagraphRole.HEADING_3,
+                ParagraphRole.HEADING_4,
+            )[depth - 1]
+            confidence = 0.96
         elif H4_RE.match(text) and _looks_like_heading_text(text, 60):
             role, confidence = ParagraphRole.HEADING_4, 0.93
         elif H2_RE.match(text) and _looks_like_heading_text(text, 80):
             role, confidence = ParagraphRole.HEADING_2, 0.93
         elif H1_RE.match(text) and _looks_like_heading_text(text, 80):
             role, confidence = ParagraphRole.HEADING_1, 0.93
-        elif H3_RE.match(text) and _looks_like_heading_text(text, 60):
-            role, confidence = ParagraphRole.HEADING_3, 0.9
+        elif ARABIC_HEADING_RE.match(text) and _looks_like_heading_text(text, 80):
+            role = ParagraphRole.HEADING_1 if arabic_integer_is_top_level else ParagraphRole.HEADING_3
+            confidence = 0.92 if arabic_integer_is_top_level else 0.9
         elif COMMON_H1_RE.match(text):
             role, confidence = ParagraphRole.HEADING_1, 0.9
         elif existing_outline_role is not None and len(text) <= 200:
@@ -205,8 +281,15 @@ def analyze_document(path, inspection=None):
             role, confidence = ParagraphRole.RECIPIENT, 0.9
         else:
             title_score = _title_score(paragraph, rank, doc_type)
-            if title_score >= 0.65:
-                role, confidence = ParagraphRole.TITLE, title_score
+            first_role = result.paragraphs[visible_indices[0]].role if result.paragraphs and visible_indices else None
+            next_text = ""
+            if rank + 1 < len(visible_indices):
+                next_text = document.paragraphs[visible_indices[rank + 1]].text.strip()
+            if _looks_like_subtitle(paragraph, text, rank, first_role, next_text):
+                role, confidence = ParagraphRole.SUBTITLE, 0.9
+            elif title_score >= 0.65:
+                role = ParagraphRole.TITLE
+                confidence = max(title_score, 0.9) if rank == 0 and _paragraph_is_centered(paragraph) else title_score
             elif rank == 0:
                 role, confidence = ParagraphRole.TITLE, max(title_score, 0.68)
             else:

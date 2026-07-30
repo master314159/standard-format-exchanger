@@ -29,6 +29,7 @@ const css = read("styles.css") + "\n" + read("styles-legacy.css");
 const promise = fs.readFileSync(path.join(distRoot, "vendor", "promise-polyfill.min.js"), "utf8");
 const jszip = fs.readFileSync(path.join(distRoot, "vendor", "jszip.min.js"), "utf8");
 const fonts = fs.readFileSync(path.join(distRoot, "private-fonts.js"), "utf8");
+const xiaoyao = fs.readFileSync(path.join(sourceRoot, "assets", "li-xiaoyao-chibi.png")).toString("base64");
 
 function safeScript(value) { return value.replace(/<\/script/gi, "<\\/script"); }
 let standalone = read("index.html");
@@ -41,6 +42,7 @@ standalone = standalone.replace(/\s*<script src="compat-bootstrap\.js"><\/script
   "\n  <script>" + safeScript(fonts) + "</script>" +
   "\n  <script>" + safeScript(engine) + "</script>" +
   "\n  <script>" + safeScript(app) + "</script>");
+standalone = standalone.replace('src="assets/li-xiaoyao-chibi.png"', 'src="data:image/png;base64,' + xiaoyao + '"');
 write("gongwen-formatter-offline-compatible.html", standalone);
 
 console.log(JSON.stringify({

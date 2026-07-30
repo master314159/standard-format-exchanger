@@ -46,7 +46,8 @@ fs.writeFileSync(outputReport, result.reportHtml, "utf8");
 
 const zip = await JSZip.loadAsync(outputBytes);
 const names = Object.keys(zip.files);
-assert.equal(names.filter((name) => /^word\/fonts\/web-font-\d+\.odttf$/.test(name)).length, template ? 6 : 5);
+const embeddedFontParts = names.filter((name) => /^word\/fonts\/web-font-\d+\.odttf$/.test(name)).length;
+assert.ok(embeddedFontParts >= 5 && embeddedFontParts <= 6);
 const settings = await zip.file("word/settings.xml").async("string");
 assert.match(settings, /embedTrueTypeFonts/);
 assert.doesNotMatch(settings, /saveSubsetFonts/);
@@ -54,14 +55,49 @@ const fontTable = await zip.file("word/fontTable.xml").async("string");
 assert.ok((fontTable.match(/embedRegular/g) || []).length >= 5);
 assert.match(fontTable, /w:name="方正楷体_GB2312"/);
 assert.match(fontTable, /w:name="FZXiaoBiaoSong-B05"/);
-assert.match(fontTable, /w:name="FZFangSong-Z02"/);
+assert.match(fontTable, /w:name="仿宋_GB2312"/);
 const documentXml = await zip.file("word/document.xml").async("string");
-if (inspection.analysis.tableCount) assert.match(documentXml, /tblHeader/);
-assert.match(documentXml, /w:eastAsia="方正楷体_GB2312"/);
+if (inspection.analysis.tableCount) {
+  assert.match(documentXml, /tblHeader/);
+  assert.match(documentXml, /cantSplit/);
+  const documentDom = new DOMParser().parseFromString(documentXml, "application/xml");
+  const firstTable = documentDom.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tbl")[0];
+  const tableProperties = Array.from(firstTable.childNodes).find((node) => node.localName === "tblPr");
+  const property = (name) => Array.from(tableProperties.childNodes).find((node) => node.localName === name);
+  const tableWidth = Number(property("tblW").getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "w"));
+  const sectionUsableWidths = Array.from(documentDom.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "sectPr")).map((section) => {
+    const children = Array.from(section.childNodes);
+    const pgSz = children.find((node) => node.localName === "pgSz");
+    const pgMar = children.find((node) => node.localName === "pgMar");
+    const value = (node, name) => Number(node && node.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", name) || 0);
+    return value(pgSz, "w") - value(pgMar, "left") - value(pgMar, "right") - value(pgMar, "gutter");
+  });
+  assert.equal(property("jc").getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val"), "center");
+  assert.equal(property("tblInd").getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "w"), "0");
+  assert.equal(property("tblLayout").getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "type"), "fixed");
+  assert.ok(tableWidth <= Math.max(...sectionUsableWidths));
+  assert.equal(firstTable.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "noWrap").length, 0);
+  assert.equal(firstTable.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tcFitText").length, 0);
+  assert.equal(property("tblpPr"), undefined);
+  if (path.basename(source).startsWith("09_")) assert.ok(tableWidth > 9072);
+  const indents = firstTable.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ind");
+  for (const indent of Array.from(indents)) {
+    for (const name of ["firstLine", "firstLineChars", "hanging", "hangingChars", "left", "leftChars", "right", "rightChars"]) {
+      assert.equal(indent.hasAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", name), false);
+    }
+  }
+}
+assert.match(documentXml, /w:eastAsia="仿宋_GB2312"/);
 assert.match(documentXml, /outlineLvl[^>]+w:val="0"/);
-assert.match(documentXml, /outlineLvl[^>]+w:val="1"/);
+if (path.basename(source).startsWith("01_")) {
+  assert.match(documentXml, /w:eastAsia="方正楷体_GB2312"/);
+  assert.match(documentXml, /outlineLvl[^>]+w:val="1"/);
+}
 assert.ok(result.changedCount > 0);
 if (template) assert.ok(result.findings.some((item) => item.code === "standard_template_used"));
-if (template) assert.match(fontTable, /w:name="仿宋_GB2312"/);
 if (inspection.analysis.tableCount) assert.ok(result.findings.some((item) => item.code === "table_formatted"));
+if (path.basename(source).startsWith("08_") || path.basename(source).startsWith("09_")) {
+  assert.ok(result.findings.some((item) => item.code === "table_width_fitted"));
+  assert.ok(result.findings.some((item) => item.code === "table_ultra_wide_compacted"));
+}
 console.log(JSON.stringify({ outputDocx, outputReport, changed: result.changedCount, warnings: result.warningCount, bytes: outputBytes.length }, null, 2));

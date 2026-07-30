@@ -10,6 +10,8 @@ const context = vm.createContext({ window, globalThis: window, crypto: webcrypto
 vm.runInContext(fs.readFileSync(new URL("../src/engine.js", import.meta.url), "utf8"), context);
 const test = window.GongwenEngine._test;
 
+assert.deepEqual(JSON.parse(JSON.stringify(window.GongwenEngine.builtInProfiles.map((item) => item.id))), ["network_college", "gbt9704", "academic", "legal"]);
+
 assert.equal(test.templateRole("一级标题：使用黑体三号字。"), "heading_1");
 assert.equal(test.templateRole("正文内容应使用仿宋_GB2312三号字。"), "body");
 assert.equal(test.fontName({ family: "FZKai-Z03S", displayFamily: "方正楷体_GB2312" }), "方正楷体_GB2312");
@@ -31,12 +33,17 @@ assert.equal(test.detectRole("资料来源", 18, 20).role, "heading_1");
 assert.equal(test.detectRole("一、工作安排", 3, 20).role, "heading_1");
 assert.equal(test.detectRole("（一）总体要求", 4, 20).role, "heading_2");
 assert.equal(test.detectRole("1. 主要任务", 5, 20).role, "heading_3");
+assert.equal(test.detectRole("1、一级内容", 2, 20, null, { arabicTop: true }).role, "heading_1");
+assert.equal(test.detectRole("3.2 二级内容", 3, 20, null, { arabicTop: true }).role, "heading_2");
+assert.equal(test.detectRole("3.2.1 三级内容", 4, 20, null, { arabicTop: true }).role, "heading_3");
 assert.equal(test.detectRole("1. 这是正文列表内容，包含完整句子和句号，不应被程序误加粗。", 5, 20).role, "body");
 assert.equal(test.detectRole("（1）这是另一条正文说明；同样不属于四级标题。", 6, 20).role, "body");
 assert.equal(test.detectDocumentType("年度工作报告.docx", []).type, "报告");
 assert.equal(test.sha256Fallback(new TextEncoder().encode("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 const conflictingBoldXml = new DOMParser().parseFromString('<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:rPr><w:b w:val="0"/><w:bCs w:val="true"/></w:rPr><w:t>正文</w:t></w:r>', 'application/xml');
 assert.equal(test.explicitRunBold(conflictingBoldXml.documentElement), false);
+const headingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>3.2 二级内容</w:t></w:r></w:p>', 'application/xml');
+assert.equal(test.normalizeSimpleParagraph(headingXml.documentElement, "heading_2").newText, "（二）二级内容");
 
 const primary = { coverageRanges: [[65, 66]] };
 const fallback = { coverageRanges: [[0x4e2d, 0x4e2d]] };
