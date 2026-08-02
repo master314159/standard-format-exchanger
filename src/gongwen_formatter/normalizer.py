@@ -58,7 +58,7 @@ def normalize_heading_prefix(text, role):
         numeric = re.match(r"^(\d{1,3})(?:[、.．]|\s+)\s*", text)
         if numeric:
             return _chinese_number(int(numeric.group(1))) + "、" + text[numeric.end() :]
-        return re.sub(r"^([一二三四五六七八九十百]+)[.．]\s*", r"\1、", text, count=1)
+        return re.sub(r"^([一二三四五六七八九十百]+)[.．、]\s*", r"\1、", text, count=1)
     if role == ParagraphRole.HEADING_2:
         decimal = DECIMAL_PREFIX_RE.match(text)
         if decimal:
@@ -70,7 +70,7 @@ def normalize_heading_prefix(text, role):
         if decimal:
             ordinal = int(decimal.group(1).split(".")[-1])
             return "%d.%s" % (ordinal, text[decimal.end() :])
-        return re.sub(r"^(\d{1,3})[、．]\s*", r"\1.", text, count=1)
+        return re.sub(r"^(\d{1,3})[.、．]\s*", r"\1.", text, count=1)
     if role == ParagraphRole.HEADING_4:
         decimal = DECIMAL_PREFIX_RE.match(text)
         if decimal:

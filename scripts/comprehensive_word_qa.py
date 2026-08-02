@@ -650,6 +650,69 @@ def _make_missing_table_widths_and_merges(path):
     document.save(str(path))
 
 
+def _add_large_gap_automatic_numbering(document, paragraphs, num_id=42):
+    numbering = document.part.numbering_part.element
+    abstract = OxmlElement("w:abstractNum")
+    abstract.set(qn("w:abstractNumId"), str(num_id))
+    level = OxmlElement("w:lvl")
+    level.set(qn("w:ilvl"), "0")
+    for name, value in (("start", "1"), ("numFmt", "decimal"), ("lvlText", "%1."), ("suff", "tab")):
+        element = OxmlElement("w:" + name)
+        element.set(qn("w:val"), value)
+        level.append(element)
+    level_ppr = OxmlElement("w:pPr")
+    tabs = OxmlElement("w:tabs")
+    tab = OxmlElement("w:tab")
+    tab.set(qn("w:val"), "num")
+    tab.set(qn("w:pos"), "3600")
+    tabs.append(tab)
+    level_ppr.append(tabs)
+    indent = OxmlElement("w:ind")
+    indent.set(qn("w:left"), "3600")
+    indent.set(qn("w:hanging"), "360")
+    level_ppr.append(indent)
+    level.append(level_ppr)
+    abstract.append(level)
+    first_num = numbering.find(qn("w:num"))
+    numbering.insert(numbering.index(first_num), abstract) if first_num is not None else numbering.append(abstract)
+
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    abstract_ref = OxmlElement("w:abstractNumId")
+    abstract_ref.set(qn("w:val"), str(num_id))
+    num.append(abstract_ref)
+    numbering.append(num)
+    for paragraph in paragraphs:
+        num_pr = OxmlElement("w:numPr")
+        ilvl = OxmlElement("w:ilvl")
+        ilvl.set(qn("w:val"), "0")
+        paragraph_num_id = OxmlElement("w:numId")
+        paragraph_num_id.set(qn("w:val"), str(num_id))
+        num_pr.extend((ilvl, paragraph_num_id))
+        paragraph._p.get_or_add_pPr().insert(0, num_pr)
+
+
+def _make_numbering_spacing(path):
+    document = Document()
+    _set_common_source_geometry(document)
+    _add_wrong_paragraph(document, "自动编号与标题间距规范化测试材料", WD_ALIGN_PARAGRAPH.CENTER)
+    _add_wrong_paragraph(document, "各部门：")
+    _add_wrong_paragraph(document, "　　本材料用于检查自动编号的制表位、悬挂缩进以及手工编号后的异常空白。")
+    _add_wrong_paragraph(document, "一、      手工一级标题间距")
+    _add_wrong_paragraph(document, "（一）\t手工二级标题间距")
+    _add_wrong_paragraph(document, "1.　　手工三级标题间距")
+    _add_wrong_paragraph(document, "（1）   手工四级标题间距")
+    numbered = []
+    for text in (
+        "第一项自动编号内容应紧跟编号，不应跳到页面中部。",
+        "第二项自动编号内容用于检查连续编号和统一间距。",
+        "第三项自动编号内容用于检查换行时的正文对齐效果。",
+    ):
+        numbered.append(_add_wrong_paragraph(document, text))
+    _add_large_gap_automatic_numbering(document, numbered)
+    document.save(str(path))
+
+
 def create_sources(source_dir):
     source_dir.mkdir(parents=True, exist_ok=True)
     creators = (
@@ -668,6 +731,7 @@ def create_sources(source_dir):
         ("13_通用材料_长链接路径与分段运行.docx", _make_long_tokens_and_split_runs),
         ("14_通用材料_嵌套表与普通表隔离.docx", _make_nested_and_ordinary_tables),
         ("15_通用材料_缺失列宽与纵向合并.docx", _make_missing_table_widths_and_merges),
+        ("16_通用材料_自动编号与标题间距.docx", _make_numbering_spacing),
     )
     paths = []
     for filename, creator in creators:
@@ -989,6 +1053,29 @@ def audit_results(sources, results, profile):
             assert all(int(column.get(qn("w:w"))) > 0 for column in table._tbl.tblGrid.gridCol_lst)
             assert len(table._element.xpath(".//w:vMerge")) >= 2
             assert not table._element.xpath(".//w:trHeight[@w:hRule='exact']")
+        elif source.name.startswith("16_"):
+            texts = [paragraph.text for paragraph in output.paragraphs]
+            for expected in (
+                "一、手工一级标题间距",
+                "（一）手工二级标题间距",
+                "1.手工三级标题间距",
+                "（1）手工四级标题间距",
+            ):
+                assert expected in texts
+            with zipfile.ZipFile(str(result.output_path), "r") as archive:
+                numbering = etree.fromstring(archive.read("word/numbering.xml"))
+            num = numbering.xpath("./w:num[@w:numId='42']", namespaces=NS)[0]
+            normalized_abstract_id = num.xpath("./w:abstractNumId/@w:val", namespaces=NS)[0]
+            assert normalized_abstract_id != "42"
+            normalized = numbering.xpath(
+                "./w:abstractNum[@w:abstractNumId=$value]",
+                namespaces=NS,
+                value=normalized_abstract_id,
+            )[0]
+            assert normalized.xpath("./w:lvl/w:suff/@w:val", namespaces=NS) == ["space"]
+            assert not normalized.xpath("./w:lvl/w:pPr/w:tabs", namespaces=NS)
+            assert not normalized.xpath("./w:lvl/w:pPr/w:ind/@w:left | ./w:lvl/w:pPr/w:ind/@w:hanging", namespaces=NS)
+            assert any(item.code == "automatic_number_spacing_normalized" for item in result.findings)
 
         with zipfile.ZipFile(str(result.output_path), "r") as archive:
             font_table = archive.read("word/fontTable.xml").decode("utf-8")
@@ -1023,14 +1110,14 @@ def audit_results(sources, results, profile):
 
 
 def main():
-    root = Path("qa/comprehensive-v1.6.9")
+    root = Path("qa/comprehensive-v1.6.10")
     source_dir = root / "sources"
     sources = create_sources(source_dir)
     source_hashes = {path: sha256_file(path) for path in sources}
     profile = load_builtin_profile()
     # Use a dedicated final-gate directory so repeated development runs never
     # cause the renderer to pick an older collision-suffixed output.
-    stamp = "comprehensive-final-v169"
+    stamp = "comprehensive-final-v1610"
     results = process_batch(sources, profile, stamp=stamp)
     for source, before_hash in source_hashes.items():
         assert sha256_file(source) == before_hash

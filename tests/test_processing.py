@@ -31,7 +31,110 @@ R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
+def add_large_gap_numbering(document, paragraphs, num_id=42):
+    numbering = document.part.numbering_part.element
+    abstract = OxmlElement("w:abstractNum")
+    abstract.set(qn("w:abstractNumId"), str(num_id))
+    level = OxmlElement("w:lvl")
+    level.set(qn("w:ilvl"), "0")
+    for name, value in (("start", "1"), ("numFmt", "decimal"), ("lvlText", "%1."), ("suff", "tab")):
+        element = OxmlElement("w:" + name)
+        element.set(qn("w:val"), value)
+        level.append(element)
+    level_ppr = OxmlElement("w:pPr")
+    tabs = OxmlElement("w:tabs")
+    tab = OxmlElement("w:tab")
+    tab.set(qn("w:val"), "num")
+    tab.set(qn("w:pos"), "2880")
+    tabs.append(tab)
+    level_ppr.append(tabs)
+    indent = OxmlElement("w:ind")
+    indent.set(qn("w:left"), "2880")
+    indent.set(qn("w:hanging"), "360")
+    level_ppr.append(indent)
+    level.append(level_ppr)
+    abstract.append(level)
+
+    first_num = numbering.find(qn("w:num"))
+    if first_num is None:
+        numbering.append(abstract)
+    else:
+        numbering.insert(numbering.index(first_num), abstract)
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    abstract_ref = OxmlElement("w:abstractNumId")
+    abstract_ref.set(qn("w:val"), str(num_id))
+    num.append(abstract_ref)
+    numbering.append(num)
+
+    for paragraph in paragraphs:
+        ppr = paragraph._p.get_or_add_pPr()
+        num_pr = OxmlElement("w:numPr")
+        ilvl = OxmlElement("w:ilvl")
+        ilvl.set(qn("w:val"), "0")
+        paragraph_num_id = OxmlElement("w:numId")
+        paragraph_num_id.set(qn("w:val"), str(num_id))
+        num_pr.extend((ilvl, paragraph_num_id))
+        ppr.insert(0, num_pr)
+
+
 class ProcessingTests(unittest.TestCase):
+    def test_automatic_numbering_large_gap_is_normalized_safely(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "自动编号大间距.docx", with_table=False)
+            document = Document(str(source))
+            add_large_gap_numbering(document, [document.paragraphs[2]])
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="number-spacing")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            output_num_id = output.paragraphs[2]._p.pPr.numPr.numId.val
+            self.assertEqual(output_num_id, 42)
+            numbering = output.part.numbering_part.element
+            num = next(item for item in numbering.findall(qn("w:num")) if item.get(qn("w:numId")) == "42")
+            abstract_id = num.find(qn("w:abstractNumId")).get(qn("w:val"))
+            self.assertNotEqual(abstract_id, "42")
+            abstract = next(
+                item for item in numbering.findall(qn("w:abstractNum"))
+                if item.get(qn("w:abstractNumId")) == abstract_id
+            )
+            level = abstract.find(qn("w:lvl"))
+            self.assertEqual(level.find(qn("w:suff")).get(qn("w:val")), "space")
+            level_ppr = level.find(qn("w:pPr"))
+            self.assertIsNone(level_ppr.find(qn("w:tabs")))
+            normalized_indent = level_ppr.find(qn("w:ind"))
+            self.assertTrue(normalized_indent is None or qn("w:left") not in normalized_indent.attrib)
+            self.assertTrue(normalized_indent is None or qn("w:hanging") not in normalized_indent.attrib)
+            original = next(
+                item for item in numbering.findall(qn("w:abstractNum"))
+                if item.get(qn("w:abstractNumId")) == "42"
+            )
+            self.assertEqual(original.find(qn("w:lvl")).find(qn("w:suff")).get(qn("w:val")), "tab")
+            self.assertTrue(any(item.code == "automatic_number_spacing_normalized" and item.applied for item in result.findings))
+            with zipfile.ZipFile(str(result.output_path), "r") as archive:
+                self.assertFalse(any(name.startswith("word/header") for name in archive.namelist()))
+
+    def test_automatic_numbering_shared_with_table_is_preserved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "共享自动编号.docx", with_table=True)
+            document = Document(str(source))
+            add_large_gap_numbering(
+                document,
+                [document.paragraphs[2], document.tables[0].cell(1, 1).paragraphs[0]],
+            )
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="number-spacing-shared")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            numbering = output.part.numbering_part.element
+            num = next(item for item in numbering.findall(qn("w:num")) if item.get(qn("w:numId")) == "42")
+            self.assertEqual(num.find(qn("w:abstractNumId")).get(qn("w:val")), "42")
+            self.assertTrue(any(item.code == "automatic_number_spacing_preserved_shared" for item in result.findings))
+
     def test_multiple_line_spacing_is_written_as_word_multiple_not_points(self):
         with tempfile.TemporaryDirectory() as temp:
             source = make_sample_docx(Path(temp) / "倍数行距.docx", with_table=False)

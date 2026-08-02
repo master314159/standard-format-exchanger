@@ -260,6 +260,136 @@
     directChildren(element, localName).forEach(function (node) { element.removeChild(node); });
   }
 
+  function removeW(element, name) {
+    element.removeAttributeNS(W, name);
+    element.removeAttribute("w:" + name);
+  }
+
+  function numberIdFromPPr(pPr) {
+    if (!pPr) return "";
+    var numPr = directChild(pPr, "numPr");
+    var numId = numPr && directChild(numPr, "numId");
+    var value = numId && getW(numId, "val");
+    return value && Number(value) > 0 ? String(Number(value)) : "";
+  }
+
+  function styleNumberingMap(stylesXml) {
+    var raw = {}, resolved = {};
+    if (!stylesXml) return resolved;
+    var styles = stylesXml.getElementsByTagNameNS(W, "style");
+    for (var index = 0; index < styles.length; index += 1) {
+      var style = styles[index];
+      var basedOn = directChild(style, "basedOn");
+      raw[getW(style, "styleId")] = {
+        direct: numberIdFromPPr(directChild(style, "pPr")),
+        parent: basedOn ? getW(basedOn, "val") : ""
+      };
+    }
+    function resolve(styleId, seen) {
+      if (!styleId) return "";
+      if (Object.prototype.hasOwnProperty.call(resolved, styleId)) return resolved[styleId];
+      seen = seen || {};
+      if (seen[styleId]) return "";
+      seen[styleId] = true;
+      var item = raw[styleId] || {};
+      var value = item.direct || resolve(item.parent, seen);
+      resolved[styleId] = value;
+      return value;
+    }
+    Object.keys(raw).forEach(function (styleId) { resolve(styleId, {}); });
+    return resolved;
+  }
+
+  function effectiveNumberId(paragraph, styleNumbers) {
+    var pPr = directChild(paragraph, "pPr");
+    var direct = numberIdFromPPr(pPr);
+    if (direct) return direct;
+    var style = pPr && directChild(pPr, "pStyle");
+    return style ? (styleNumbers[getW(style, "val")] || "") : "";
+  }
+
+  function normalizeNumberingLevelSpacing(level) {
+    var suffix = directChild(level, "suff");
+    if (!suffix) {
+      suffix = createW(level.ownerDocument, "suff");
+      var levelText = directChild(level, "lvlText");
+      if (levelText) level.insertBefore(suffix, levelText);
+      else level.appendChild(suffix);
+    }
+    setW(suffix, "val", "space");
+    var pPr = directChild(level, "pPr");
+    if (!pPr) return;
+    removeDirect(pPr, "tabs");
+    var indent = directChild(pPr, "ind");
+    if (!indent) return;
+    ["firstLine", "hanging", "firstLineChars", "hangingChars", "left", "start", "right", "end", "leftChars", "rightChars"].forEach(function (name) {
+      removeW(indent, name);
+    });
+    if (!indent.attributes.length && !indent.childNodes.length) pPr.removeChild(indent);
+  }
+
+  function normalizeAutomaticNumberingSpacing(numberingXml, stylesXml, storyRoots, formattedParagraphs, findings) {
+    if (!formattedParagraphs.length) return;
+    var target = new Set(formattedParagraphs);
+    var styleNumbers = styleNumberingMap(stylesXml);
+    var usage = {};
+    (storyRoots || []).forEach(function (root) {
+      var paragraphs = root.getElementsByTagNameNS(W, "p");
+      for (var index = 0; index < paragraphs.length; index += 1) {
+        var numId = effectiveNumberId(paragraphs[index], styleNumbers);
+        if (numId) (usage[numId] || (usage[numId] = [])).push(paragraphs[index]);
+      }
+    });
+    var targetNumbers = {};
+    formattedParagraphs.forEach(function (paragraph) {
+      var numId = effectiveNumberId(paragraph, styleNumbers);
+      if (numId) targetNumbers[numId] = true;
+    });
+    if (!Object.keys(targetNumbers).length) return;
+    if (!numberingXml) {
+      findings.push(finding("warning", "automatic_number_spacing_preserved_missing_definition", "检测到自动编号，但文档缺少可安全读取的编号定义；编号间距保持原样，其余内容继续处理", "文档"));
+      return;
+    }
+    var root = numberingXml.documentElement;
+    var abstractById = {}, numById = {}, maximumAbstractId = 0;
+    directChildren(root, "abstractNum").forEach(function (element) {
+      var value = getW(element, "abstractNumId");
+      abstractById[value] = element;
+      maximumAbstractId = Math.max(maximumAbstractId, Number(value) || 0);
+    });
+    directChildren(root, "num").forEach(function (element) { numById[getW(element, "numId")] = element; });
+
+    Object.keys(targetNumbers).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (numId) {
+      var usedBy = usage[numId] || [];
+      if (!usedBy.length || usedBy.some(function (paragraph) { return !target.has(paragraph); })) {
+        findings.push(finding("warning", "automatic_number_spacing_preserved_shared", "自动编号与未处理或受保护内容共用同一编号定义；为避免影响表格、页眉页脚或复杂内容，编号间距保持原样", "文档", "编号 " + numId));
+        return;
+      }
+      var num = numById[numId];
+      var abstractRef = num && directChild(num, "abstractNumId");
+      var abstract = abstractRef && abstractById[getW(abstractRef, "val")];
+      if (!num || !abstract) {
+        findings.push(finding("warning", "automatic_number_spacing_preserved_missing_definition", "自动编号定义不完整，编号间距保持原样，其余内容继续处理", "文档", "编号 " + numId));
+        return;
+      }
+      maximumAbstractId += 1;
+      var clone = abstract.cloneNode(true);
+      setW(clone, "abstractNumId", maximumAbstractId);
+      var levels = clone.getElementsByTagNameNS(W, "lvl");
+      for (var levelIndex = 0; levelIndex < levels.length; levelIndex += 1) normalizeNumberingLevelSpacing(levels[levelIndex]);
+      var firstNum = directChild(root, "num");
+      if (firstNum) root.insertBefore(clone, firstNum);
+      else root.appendChild(clone);
+      setW(abstractRef, "val", maximumAbstractId);
+      var overrides = directChildren(num, "lvlOverride");
+      overrides.forEach(function (override) {
+        var overrideLevel = directChild(override, "lvl");
+        if (overrideLevel) normalizeNumberingLevelSpacing(overrideLevel);
+      });
+      findings.push(finding("info", "automatic_number_spacing_normalized", "自动编号与后文之间已统一为一个正常空格，并清除造成大段空白的编号制表位和悬挂缩进", "文档", "编号 " + numId, true));
+    });
+  }
+
   function hasAncestor(node, localName, stop) {
     for (var current = node.parentNode; current && current !== stop; current = current.parentNode) {
       if (current.nodeType === 1 && current.localName === localName) return true;
@@ -457,8 +587,10 @@
     if (role === "heading_2" && decimal) newText = "（" + chineseNumber(Number(decimal[1].split(".").pop())) + "）" + newText.slice(decimal[0].length);
     if (role === "heading_3" && decimal) newText = Number(decimal[1].split(".").pop()) + "." + newText.slice(decimal[0].length);
     if (role === "heading_4" && decimal) newText = "（" + Number(decimal[1].split(".").pop()) + "）" + newText.slice(decimal[0].length);
-    if (role === "heading_1") newText = newText.replace(/^([一二三四五六七八九十百]+)[.．]/, "$1、");
-    if (role === "heading_3") newText = newText.replace(/^(\d+)[、．]/, "$1.");
+    if (role === "heading_1") newText = newText.replace(/^([一二三四五六七八九十百]+)[.．、]\s*/, "$1、");
+    if (role === "heading_2") newText = newText.replace(/^[（(]([一二三四五六七八九十百]+)[）)]\s*/, "（$1）");
+    if (role === "heading_3") newText = newText.replace(/^(\d+)[.、．]\s*/, "$1.");
+    if (role === "heading_4") newText = newText.replace(/^[（(](\d+)[）)]\s*/, "（$1）");
     if (role === "attachment") newText = newText.replace(/^附件\s*:/, "附件：");
     if (role === "date") newText = newText.replace(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/, "$1年$2月$3日");
     if (newText !== oldText) {
@@ -1259,6 +1391,24 @@
     var analysis = buildAnalysis(inspection.file.name, documentXml);
     if (overrideType) analysis.documentType = overrideType;
     var findings = [];
+    var numberingEntry = zip.file("word/numbering.xml");
+    var numberingXml = null;
+    if (numberingEntry) {
+      try { numberingXml = parseXml(await numberingEntry.async("string")); }
+      catch (_numberingError) { findings.push(finding("warning", "automatic_number_spacing_preserved_missing_definition", "编号定义无法安全解析；编号间距保持原样，其余内容继续处理", "文档")); }
+    }
+    var stylesEntry = zip.file("word/styles.xml");
+    var stylesXml = null;
+    if (stylesEntry) {
+      try { stylesXml = parseXml(await stylesEntry.async("string")); }
+      catch (_stylesError) { findings.push(finding("warning", "numbering_style_resolution_skipped", "样式定义无法安全解析；仅处理段落直接设置的自动编号", "文档")); }
+    }
+    var storyRoots = [documentXml];
+    var storyNames = Object.keys(zip.files).filter(function (name) { return /^word\/(?:header|footer)\d+\.xml$/i.test(name); });
+    for (var storyIndex = 0; storyIndex < storyNames.length; storyIndex += 1) {
+      try { storyRoots.push(parseXml(await zip.file(storyNames[storyIndex]).async("string"))); }
+      catch (_storyError) { findings.push(finding("warning", "numbering_story_scan_skipped", "一个页眉或页脚无法安全解析；该部分保持原样，其余内容继续处理", "文档")); }
+    }
     var selectedProfile = BUILTIN_PROFILES[profileId] || BUILTIN_PROFILES.network_college;
     var activeProfile = template && template.profile ? template.profile : selectedProfile.rules;
     if (!template && selectedProfile.id === "network_college") {
@@ -1288,6 +1438,7 @@
       arabicTop: hasDecimal || (!hasChinese && shortArabic >= 2),
       visibleTexts: visibleTexts
     };
+    var formattedParagraphs = [];
     if (progress) progress(30, "正文排版");
     nonEmpty.forEach(function (item, roleIndex) {
       var roleInfo = detectRole(item.text, roleIndex, nonEmpty.length, item.element, roleContext);
@@ -1299,14 +1450,17 @@
       var normalized = normalizeSimpleParagraph(item.element, roleInfo.role);
       if (normalized) findings.push(finding("info", "text_normalized", "已执行有限文字规范化", location, normalized.newText, true));
       formatParagraph(item.element, roleInfo.role, activeProfile[roleInfo.role] || activeProfile.other, fonts, findings, location);
+      formattedParagraphs.push(item.element);
       findings.push(finding("info", "paragraph_formatted", "已按 " + roleInfo.role + " 角色应用格式", location, visibleText(item.element), true));
       if (Object.prototype.hasOwnProperty.call(OUTLINE_LEVELS, roleInfo.role)) {
         findings.push(finding("info", "outline_level_applied", "已设置为大纲 " + (OUTLINE_LEVELS[roleInfo.role] + 1) + " 级，可在 Word/WPS 导航窗格和目录中识别", location, visibleText(item.element), true));
       }
     });
+    normalizeAutomaticNumberingSpacing(numberingXml, stylesXml, storyRoots, formattedParagraphs, findings);
     if (progress) progress(55, "表格规范化");
     formatTables(documentXml, fonts, findings, activeProfile, selectedProfile.page);
     zip.file("word/document.xml", serializeXml(documentXml));
+    if (numberingXml) zip.file("word/numbering.xml", serializeXml(numberingXml));
     if (progress) progress(68, "嵌入字体");
     await embedFonts(zip, fonts, findings, activeProfile);
     if (progress) progress(82, "生成文件");
@@ -1322,7 +1476,7 @@
       findings: findings,
       outputBlob: outputBlob,
       outputName: fileStem(inspection.file.name) + "_已规范.docx",
-      profileName: selectedProfile.name + "（静态网页版 v1.3.6）"
+      profileName: selectedProfile.name + "（静态网页版 v1.3.7）"
     };
     result.templateName = template && template.name ? template.name : "";
     result.changedCount = findings.filter(function (item) { return item.applied; }).length;
@@ -1335,13 +1489,13 @@
   }
 
   global.GongwenEngine = {
-    version: "1.3.6",
+    version: "1.3.7",
     builtInProfiles: Object.keys(BUILTIN_PROFILES).map(function (key) { return { id: BUILTIN_PROFILES[key].id, name: BUILTIN_PROFILES[key].name }; }),
     inspect: inspect,
     inspectTemplate: inspectTemplate,
     process: process,
     reportHtml: reportHtml,
     limits: { sourceBytes: MAX_SOURCE, expandedBytes: MAX_EXPANDED, entries: MAX_ENTRIES },
-    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, visibleText: visibleText, containsLongTechnicalToken: containsLongTechnicalToken, setPaginationControls: setPaginationControls, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
+    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, normalizeAutomaticNumberingSpacing: normalizeAutomaticNumberingSpacing, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, visibleText: visibleText, containsLongTechnicalToken: containsLongTechnicalToken, setPaginationControls: setPaginationControls, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
   };
 })(typeof window !== "undefined" ? window : globalThis);

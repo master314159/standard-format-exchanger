@@ -122,6 +122,19 @@ if (path.basename(source).startsWith("15_")) {
   assert.match(documentXml, /<w:vMerge/);
   assert.match(documentXml, /<w:gridCol w:w="[1-9][0-9]*"/);
 }
+if (path.basename(source).startsWith("16_")) {
+  assert.ok(result.findings.some((item) => item.code === "automatic_number_spacing_normalized"));
+  const numberingXml = await zip.file("word/numbering.xml").async("string");
+  const numberingDom = new DOMParser().parseFromString(numberingXml, "application/xml");
+  const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const number = Array.from(numberingDom.getElementsByTagNameNS(W, "num")).find((item) => item.getAttributeNS(W, "numId") === "42");
+  const abstractId = number.getElementsByTagNameNS(W, "abstractNumId")[0].getAttributeNS(W, "val");
+  assert.notEqual(abstractId, "42");
+  const abstract = Array.from(numberingDom.getElementsByTagNameNS(W, "abstractNum")).find((item) => item.getAttributeNS(W, "abstractNumId") === abstractId);
+  assert.equal(abstract.getElementsByTagNameNS(W, "suff")[0].getAttributeNS(W, "val"), "space");
+  assert.equal(abstract.getElementsByTagNameNS(W, "tabs").length, 0);
+  assert.equal(abstract.getElementsByTagNameNS(W, "ind").length, 0);
+}
 assert.ok(result.changedCount > 0);
 if (template) assert.ok(result.findings.some((item) => item.code === "standard_template_used"));
 if (inspection.analysis.tableCount) assert.ok(result.findings.some((item) => item.code === "table_formatted"));

@@ -9,6 +9,7 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.shared import Mm, Pt, RGBColor
 from docx.text.run import Run
 
@@ -264,6 +265,220 @@ def _set_character_indents(paragraph, first_line_chars=0, left_chars=0, right_ch
         ind.set(qn("w:leftChars"), str(int(left_chars * 100)))
     if right_chars:
         ind.set(qn("w:rightChars"), str(int(right_chars * 100)))
+
+
+def _num_id_from_ppr(ppr):
+    if ppr is None:
+        return None
+    num_pr = ppr.find(qn("w:numPr"))
+    if num_pr is None:
+        return None
+    num_id = num_pr.find(qn("w:numId"))
+    if num_id is None:
+        return None
+    try:
+        value = int(num_id.get(qn("w:val")))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _style_numbering_map(document):
+    """Resolve paragraph-style numbering, including based-on inheritance."""
+
+    raw = {}
+    for style in document.styles:
+        element = style._element
+        based_on = element.find(qn("w:basedOn"))
+        raw[style.style_id] = (
+            _num_id_from_ppr(element.find(qn("w:pPr"))),
+            based_on.get(qn("w:val")) if based_on is not None else None,
+        )
+
+    resolved = {}
+
+    def resolve(style_id, seen=None):
+        if not style_id:
+            return None
+        if style_id in resolved:
+            return resolved[style_id]
+        seen = set(seen or ())
+        if style_id in seen:
+            return None
+        seen.add(style_id)
+        direct, parent = raw.get(style_id, (None, None))
+        value = direct if direct is not None else resolve(parent, seen)
+        resolved[style_id] = value
+        return value
+
+    for style_id in raw:
+        resolve(style_id)
+    return resolved
+
+
+def _effective_num_id(paragraph_element, style_numbering):
+    ppr = paragraph_element.find(qn("w:pPr"))
+    direct = _num_id_from_ppr(ppr)
+    if direct is not None:
+        return direct
+    if ppr is None:
+        return None
+    style = ppr.find(qn("w:pStyle"))
+    if style is None:
+        return None
+    return style_numbering.get(style.get(qn("w:val")))
+
+
+def _normalize_numbering_level_spacing(level):
+    """Use one ordinary space after a list label and remove tab-based gaps."""
+
+    suffix = level.find(qn("w:suff"))
+    if suffix is None:
+        suffix = OxmlElement("w:suff")
+        level_text = level.find(qn("w:lvlText"))
+        if level_text is None:
+            level.append(suffix)
+        else:
+            level.insert(level.index(level_text), suffix)
+    suffix.set(qn("w:val"), "space")
+
+    ppr = level.find(qn("w:pPr"))
+    if ppr is None:
+        return
+    tabs = ppr.find(qn("w:tabs"))
+    if tabs is not None:
+        ppr.remove(tabs)
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        return
+    for attribute in (
+        "firstLine",
+        "hanging",
+        "firstLineChars",
+        "hangingChars",
+        "left",
+        "start",
+        "right",
+        "end",
+        "leftChars",
+        "rightChars",
+    ):
+        key = qn("w:" + attribute)
+        if key in ind.attrib:
+            del ind.attrib[key]
+    if not ind.attrib and len(ind) == 0:
+        ppr.remove(ind)
+
+
+def normalize_automatic_numbering_spacing(document, formatted_paragraphs, findings):
+    """Normalize Word/WPS automatic-list spacing without touching shared lists."""
+
+    target_ids = {id(paragraph._p) for paragraph in formatted_paragraphs}
+    if not target_ids:
+        return
+    style_numbering = _style_numbering_map(document)
+
+    story_roots = [document._element]
+    seen_roots = {id(document._element)}
+    # Scan only header/footer parts that already exist. Accessing section.header
+    # directly can create an empty part in an otherwise header-free document.
+    for relationship in document.part.rels.values():
+        if relationship.reltype not in (RT.HEADER, RT.FOOTER):
+            continue
+        root = relationship.target_part._element
+        if id(root) not in seen_roots:
+            seen_roots.add(id(root))
+            story_roots.append(root)
+
+    usage = {}
+    for root in story_roots:
+        for paragraph_element in root.xpath(".//w:p"):
+            num_id = _effective_num_id(paragraph_element, style_numbering)
+            if num_id is not None:
+                usage.setdefault(num_id, []).append(paragraph_element)
+
+    target_num_ids = {
+        _effective_num_id(paragraph._p, style_numbering)
+        for paragraph in formatted_paragraphs
+    }
+    target_num_ids.discard(None)
+    if not target_num_ids:
+        return
+
+    try:
+        numbering_root = document.part.numbering_part.element
+    except (AttributeError, KeyError):
+        findings.append(
+            Finding(
+                Severity.WARNING,
+                "automatic_number_spacing_preserved_missing_definition",
+                "检测到自动编号，但文档缺少可安全读取的编号定义；编号间距保持原样，其余内容继续处理",
+            )
+        )
+        return
+
+    abstract_by_id = {
+        element.get(qn("w:abstractNumId")): element
+        for element in numbering_root.findall(qn("w:abstractNum"))
+    }
+    nums_by_id = {
+        element.get(qn("w:numId")): element
+        for element in numbering_root.findall(qn("w:num"))
+    }
+    existing_abstract_ids = [int(value) for value in abstract_by_id if str(value).isdigit()]
+    next_abstract_id = max(existing_abstract_ids or [0]) + 1
+
+    for num_id in sorted(target_num_ids):
+        paragraphs = usage.get(num_id, [])
+        if not paragraphs or any(id(element) not in target_ids for element in paragraphs):
+            findings.append(
+                Finding(
+                    Severity.WARNING,
+                    "automatic_number_spacing_preserved_shared",
+                    "自动编号与未处理或受保护内容共用同一编号定义；为避免影响表格、页眉页脚或复杂内容，编号间距保持原样",
+                    excerpt="编号 %d" % num_id,
+                )
+            )
+            continue
+
+        num = nums_by_id.get(str(num_id))
+        abstract_ref = num.find(qn("w:abstractNumId")) if num is not None else None
+        abstract = abstract_by_id.get(abstract_ref.get(qn("w:val"))) if abstract_ref is not None else None
+        if num is None or abstract is None:
+            findings.append(
+                Finding(
+                    Severity.WARNING,
+                    "automatic_number_spacing_preserved_missing_definition",
+                    "自动编号定义不完整，编号间距保持原样，其余内容继续处理",
+                    excerpt="编号 %d" % num_id,
+                )
+            )
+            continue
+
+        cloned_abstract = deepcopy(abstract)
+        cloned_abstract.set(qn("w:abstractNumId"), str(next_abstract_id))
+        for level in cloned_abstract.iter(qn("w:lvl")):
+            _normalize_numbering_level_spacing(level)
+        first_num = numbering_root.find(qn("w:num"))
+        if first_num is None:
+            numbering_root.append(cloned_abstract)
+        else:
+            numbering_root.insert(numbering_root.index(first_num), cloned_abstract)
+        abstract_ref.set(qn("w:val"), str(next_abstract_id))
+        for override in num.findall(qn("w:lvlOverride")):
+            override_level = override.find(qn("w:lvl"))
+            if override_level is not None:
+                _normalize_numbering_level_spacing(override_level)
+        next_abstract_id += 1
+        findings.append(
+            Finding(
+                Severity.INFO,
+                "automatic_number_spacing_normalized",
+                "自动编号与后文之间已统一为一个正常空格，并清除造成大段空白的编号制表位和悬挂缩进",
+                excerpt="编号 %d" % num_id,
+                applied=True,
+            )
+        )
 
 
 def _apply_line_spacing(paragraph_format, rule):
@@ -1065,6 +1280,7 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
     resolved_styles = _ensure_styles(document, profile, font_plan)
     apply_page_geometry(document, profile, inspection, findings)
     paragraph_map = analysis.paragraph_map()
+    formatted_paragraphs = []
 
     for index, paragraph in enumerate(document.paragraphs):
         item = paragraph_map.get(index)
@@ -1084,6 +1300,7 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
         original_rpr = _capture_run_properties(paragraph)
         paragraph.style = resolved_styles[item.role]
         _configure_paragraph_format(paragraph, rule, item.role)
+        formatted_paragraphs.append(paragraph)
         if (
             item.role in (ParagraphRole.BODY, ParagraphRole.OTHER)
             and rule.alignment == "justify"
@@ -1186,6 +1403,7 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
             original_rpr_by_id=original_rpr,
         )
 
+    normalize_automatic_numbering_spacing(document, formatted_paragraphs, findings)
     if analysis.document_type == DocumentType.GENERIC:
         remove_empty_manual_page_breaks(document, findings)
     format_tables(document, profile, font_plan, findings)

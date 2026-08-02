@@ -46,6 +46,28 @@ const conflictingBoldXml = new DOMParser().parseFromString('<w:r xmlns:w="http:/
 assert.equal(test.explicitRunBold(conflictingBoldXml.documentElement), false);
 const headingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>3.2 二级内容</w:t></w:r></w:p>', 'application/xml');
 assert.equal(test.normalizeSimpleParagraph(headingXml.documentElement, "heading_2").newText, "（二）二级内容");
+for (const [role, source, expected] of [
+  ["heading_1", "一、      工作安排", "一、工作安排"],
+  ["heading_2", "（一）\t总体要求", "（一）总体要求"],
+  ["heading_3", "1.　　具体任务", "1.具体任务"],
+  ["heading_4", "（1）   落实措施", "（1）落实措施"]
+]) {
+  const paragraph = new DOMParser().parseFromString(`<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>${source}</w:t></w:r></w:p>`, 'application/xml');
+  assert.equal(test.normalizeSimpleParagraph(paragraph.documentElement, role).newText, expected);
+}
+const numberedDocument = new DOMParser().parseFromString('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="42"/></w:numPr></w:pPr><w:r><w:t>自动编号内容</w:t></w:r></w:p></w:body></w:document>', 'application/xml');
+const numberingXml = new DOMParser().parseFromString('<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="42"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:suff w:val="tab"/><w:pPr><w:tabs><w:tab w:val="num" w:pos="2880"/></w:tabs><w:ind w:left="2880" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="42"><w:abstractNumId w:val="42"/></w:num></w:numbering>', 'application/xml');
+const numberedParagraph = numberedDocument.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "p")[0];
+const numberingFindings = [];
+test.normalizeAutomaticNumberingSpacing(numberingXml, null, [numberedDocument], [numberedParagraph], numberingFindings);
+const number = Array.from(numberingXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "num")).find((item) => item.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "numId") === "42");
+const normalizedAbstractId = number.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "abstractNumId")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val");
+assert.notEqual(normalizedAbstractId, "42");
+const normalizedAbstract = Array.from(numberingXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "abstractNum")).find((item) => item.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "abstractNumId") === normalizedAbstractId);
+assert.equal(normalizedAbstract.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "suff")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val"), "space");
+assert.equal(normalizedAbstract.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tabs").length, 0);
+assert.equal(normalizedAbstract.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ind").length, 0);
+assert.ok(numberingFindings.some((item) => item.code === "automatic_number_spacing_normalized" && item.applied));
 const revisionXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>正文</w:t></w:r><w:hyperlink><w:r><w:t>链接</w:t></w:r></w:hyperlink><w:ins><w:hyperlink><w:r><w:t>新增</w:t></w:r></w:hyperlink></w:ins><w:del><w:r><w:t>删除</w:t></w:r></w:del><w:moveFrom><w:r><w:t>移出</w:t></w:r></w:moveFrom><w:moveTo><w:r><w:t>移入</w:t></w:r></w:moveTo></w:p>', 'application/xml');
 assert.equal(test.visibleText(revisionXml.documentElement), "正文链接新增移入");
 assert.equal(test.containsLongTechnicalToken("访问 https://internal.example.test/departments/training/report?id=2026 查看详情"), true);

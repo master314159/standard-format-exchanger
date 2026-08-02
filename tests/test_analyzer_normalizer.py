@@ -77,6 +77,10 @@ class AnalyzerNormalizerTests(unittest.TestCase):
         self.assertEqual(normalize_heading_prefix("3.2 二级内容", ParagraphRole.HEADING_2), "（二）二级内容")
         self.assertEqual(normalize_heading_prefix("3.2.4 三级内容", ParagraphRole.HEADING_3), "4.三级内容")
         self.assertEqual(normalize_heading_prefix("3.2.4.1 四级内容", ParagraphRole.HEADING_4), "（1）四级内容")
+        self.assertEqual(normalize_heading_prefix("一、      工作安排", ParagraphRole.HEADING_1), "一、工作安排")
+        self.assertEqual(normalize_heading_prefix("（一）\t总体要求", ParagraphRole.HEADING_2), "（一）总体要求")
+        self.assertEqual(normalize_heading_prefix("1.　　具体任务", ParagraphRole.HEADING_3), "1.具体任务")
+        self.assertEqual(normalize_heading_prefix("（1）   落实措施", ParagraphRole.HEADING_4), "（1）落实措施")
         rules = load_builtin_profile().normalization
         self.assertEqual(normalize_text("\t　　正文内容", ParagraphRole.BODY, rules), "正文内容")
 
