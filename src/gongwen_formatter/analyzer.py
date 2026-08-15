@@ -181,6 +181,37 @@ def _looks_like_heading_text(text, max_length):
     return not re.search(r"[。！？；;]", compact)
 
 
+def _looks_like_explanatory_body(text):
+    """Detect complete numbered instructions that inherited a heading style.
+
+    Templates assembled with Format Painter often leave ordinary numbered
+    instructions in a Heading style.  Trusting that style unconditionally
+    puts a full sentence in the navigation pane and makes Word apply list
+    geometry instead of ordinary body indentation.
+    """
+
+    compact = re.sub(r"\s+", "", text or "")
+    if not compact:
+        return False
+    numbered = bool(ARABIC_HEADING_RE.match(text) or H4_RE.match(text))
+    if re.search(r"[。！？；;]$", compact):
+        return len(compact) >= 25 or bool(numbered and re.search(r"[：:，,、]", compact))
+    if not numbered:
+        return False
+    punctuation_count = len(re.findall(r"[，,、]", compact))
+    if len(compact) >= 45 and punctuation_count >= 2:
+        return True
+    if re.search(r"[：:]", compact):
+        tail = re.split(r"[：:]", compact, maxsplit=1)[-1]
+        if len(compact) >= 30 and re.search(r"(?:需|应|必须|包括|用于|说明|要求|例如|如|等)", tail):
+            return True
+    return False
+
+
+def _existing_outline_is_plausible(text):
+    return len(re.sub(r"\s+", "", text or "")) <= 100 and not _looks_like_explanatory_body(text)
+
+
 def _existing_outline_role(paragraph):
     values = paragraph._p.xpath("./w:pPr/w:outlineLvl/@w:val")
     if not values and paragraph.style is not None:
@@ -268,6 +299,9 @@ def analyze_document(path, inspection=None):
         role = ParagraphRole.BODY
         confidence = 0.84
         existing_outline_role = _existing_outline_role(paragraph)
+        rejected_existing_outline = bool(
+            existing_outline_role is not None and not _existing_outline_is_plausible(text)
+        )
         markdown_heading = MARKDOWN_HEADING_RE.match(text)
 
         if index in date_indices:
@@ -290,12 +324,14 @@ def analyze_document(path, inspection=None):
                     ParagraphRole.HEADING_4,
                 )[heading_level - 1]
                 confidence = 0.97
-        elif existing_outline_role is not None and len(text) <= 200:
+        elif existing_outline_role is not None and not rejected_existing_outline:
             # A real Word/WPS outline level is stronger evidence than the
             # paragraph's visible numbering.  This also prevents a level-two
             # heading whose text starts with "1、" from being promoted to
             # level one merely because of its prefix.
             role, confidence = existing_outline_role, 0.97
+        elif rejected_existing_outline:
+            role, confidence = ParagraphRole.BODY, 0.9
         elif SECTION_H2_RE.match(text) and _looks_like_heading_text(text, 100):
             role, confidence = ParagraphRole.HEADING_2, 0.95
         elif SECTION_H1_RE.match(text) and _looks_like_heading_text(text, 100):
@@ -340,6 +376,18 @@ def analyze_document(path, inspection=None):
                 role, confidence = ParagraphRole.BODY, 0.86
 
         result.paragraphs.append(ParagraphAnalysis(index, role, confidence, text, protected, reasons))
+        if rejected_existing_outline:
+            result.findings.append(
+                Finding(
+                    Severity.WARNING,
+                    "implausible_existing_outline_downgraded",
+                    "原段落带有标题/大纲样式，但内容更像完整说明文字；已按正文处理并从导航大纲移除",
+                    index,
+                    short_excerpt(text),
+                    applied=True,
+                    confidence=confidence,
+                )
+            )
         if confidence < 0.85:
             result.findings.append(
                 Finding(

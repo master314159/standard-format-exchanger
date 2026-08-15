@@ -706,10 +706,15 @@ def _make_numbering_spacing(path):
     for text in (
         "第一项自动编号内容应紧跟编号，不应跳到页面中部。",
         "第二项自动编号内容用于检查连续编号和统一间距。",
-        "第三项自动编号内容用于检查换行时的正文对齐效果。",
+        "第三项自动编号内容用于检查较长文字换行时的正文对齐效果，确保编号所在首行缩进两个字符，而后续换行回到正文左边界。",
     ):
         numbered.append(_add_wrong_paragraph(document, text))
     _add_large_gap_automatic_numbering(document, numbered)
+    misleading = _add_wrong_paragraph(
+        document,
+        "1.编制依据：需说明文件编号、文件名称以及文件来源（公司文件、外来文件或用户要求等）",
+    )
+    misleading.style = document.styles["Heading 3"]
     document.save(str(path))
 
 
@@ -780,6 +785,16 @@ def _assert_character_indent(paragraph, expected_first_line):
         assert indent.get(qn("w:" + name)) is None, (paragraph.text, name, indent.attrib)
 
 
+def _assert_numbered_indent(paragraph, rule):
+    indent = paragraph._p.get_or_add_pPr().find(qn("w:ind"))
+    assert indent is not None
+    twips_per_character = int(round(rule.size_pt * 20))
+    assert indent.get(qn("w:left")) == str(int(round(rule.left_indent_chars * twips_per_character)))
+    assert indent.get(qn("w:firstLine")) == str(int(round(rule.first_line_chars * twips_per_character)))
+    for name in ("firstLineChars", "leftChars", "hanging", "hangingChars"):
+        assert indent.get(qn("w:" + name)) is None, (paragraph.text, name, indent.attrib)
+
+
 def _audit_profiled_paragraphs(source_path, output_path, profile):
     analysis = analyze_document(source_path, inspect_docx(source_path))
     output = Document(str(output_path))
@@ -808,7 +823,10 @@ def _audit_profiled_paragraphs(source_path, output_path, profile):
         paragraph = output.paragraphs[index]
         rule = profile.style_for(item.role)
         assert rule is not None
-        _assert_character_indent(paragraph, rule.first_line_chars)
+        if paragraph._p.get_or_add_pPr().find(qn("w:numPr")) is not None:
+            _assert_numbered_indent(paragraph, rule)
+        else:
+            _assert_character_indent(paragraph, rule.first_line_chars)
         spacing = paragraph._p.get_or_add_pPr().find(qn("w:spacing"))
         assert spacing is not None
         assert spacing.get(qn("w:lineRule")) == "exact"
@@ -1075,7 +1093,17 @@ def audit_results(sources, results, profile):
             assert normalized.xpath("./w:lvl/w:suff/@w:val", namespaces=NS) == ["space"]
             assert not normalized.xpath("./w:lvl/w:pPr/w:tabs", namespaces=NS)
             assert not normalized.xpath("./w:lvl/w:pPr/w:ind/@w:left | ./w:lvl/w:pPr/w:ind/@w:hanging", namespaces=NS)
+            for paragraph in output.paragraphs[7:10]:
+                indent = paragraph._p.pPr.find(qn("w:ind"))
+                assert indent.get(qn("w:left")) == "0"
+                assert indent.get(qn("w:firstLine")) == "640"
+                assert qn("w:firstLineChars") not in indent.attrib
+            downgraded = output.paragraphs[10]
+            assert downgraded._p.pPr.find(qn("w:outlineLvl")).get(qn("w:val")) == "9"
+            assert downgraded.style.style_id == "GWFBody"
             assert any(item.code == "automatic_number_spacing_normalized" for item in result.findings)
+            assert any(item.code == "automatic_number_word_indent_applied" for item in result.findings)
+            assert any(item.code == "implausible_existing_outline_downgraded" for item in result.findings)
 
         with zipfile.ZipFile(str(result.output_path), "r") as archive:
             font_table = archive.read("word/fontTable.xml").decode("utf-8")
@@ -1110,14 +1138,14 @@ def audit_results(sources, results, profile):
 
 
 def main():
-    root = Path("qa/comprehensive-v1.6.10")
+    root = Path("qa/comprehensive-v1.6.11")
     source_dir = root / "sources"
     sources = create_sources(source_dir)
     source_hashes = {path: sha256_file(path) for path in sources}
     profile = load_builtin_profile()
     # Use a dedicated final-gate directory so repeated development runs never
     # cause the renderer to pick an older collision-suffixed output.
-    stamp = "comprehensive-final-v1610"
+    stamp = "comprehensive-final-v1611"
     results = process_batch(sources, profile, stamp=stamp)
     for source, before_hash in source_hashes.items():
         assert sha256_file(source) == before_hash

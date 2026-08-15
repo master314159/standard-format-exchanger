@@ -38,6 +38,12 @@ assert.equal(test.detectRole("3.2 二级内容", 3, 20, null, { arabicTop: true 
 assert.equal(test.detectRole("3.2.1 三级内容", 4, 20, null, { arabicTop: true }).role, "heading_3");
 const explicitHeadingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>1、显式二级标题</w:t></w:r></w:p>', 'application/xml');
 assert.equal(test.detectRole("1、显式二级标题", 2, 20, explicitHeadingXml.documentElement, { arabicTop: true }).role, "heading_2");
+const misleadingHeadingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pPr><w:pStyle w:val="Heading3"/></w:pPr><w:r><w:t>1.编制依据：需说明文件编号、文件名称以及文件来源（公司文件、外来文件或用户要求等）</w:t></w:r></w:p>', 'application/xml');
+const downgradedRole = test.detectRole("1.编制依据：需说明文件编号、文件名称以及文件来源（公司文件、外来文件或用户要求等）", 5, 20, misleadingHeadingXml.documentElement, { arabicTop: false });
+assert.equal(downgradedRole.role, "body");
+assert.equal(downgradedRole.outlineDowngraded, true);
+const punctuatedHeadingXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>一、工作安排。</w:t></w:r></w:p>', 'application/xml');
+assert.equal(test.detectRole("一、工作安排。", 5, 20, punctuatedHeadingXml.documentElement, { arabicTop: false }).role, "heading_1");
 assert.equal(test.detectRole("1. 这是正文列表内容，包含完整句子和句号，不应被程序误加粗。", 5, 20).role, "body");
 assert.equal(test.detectRole("（1）这是另一条正文说明；同样不属于四级标题。", 6, 20).role, "body");
 assert.equal(test.detectDocumentType("年度工作报告.docx", []).type, "报告");
@@ -59,7 +65,8 @@ const numberedDocument = new DOMParser().parseFromString('<w:document xmlns:w="h
 const numberingXml = new DOMParser().parseFromString('<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="42"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:suff w:val="tab"/><w:pPr><w:tabs><w:tab w:val="num" w:pos="2880"/></w:tabs><w:ind w:left="2880" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="42"><w:abstractNumId w:val="42"/></w:num></w:numbering>', 'application/xml');
 const numberedParagraph = numberedDocument.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "p")[0];
 const numberingFindings = [];
-test.normalizeAutomaticNumberingSpacing(numberingXml, null, [numberedDocument], [numberedParagraph], numberingFindings);
+const numberingRules = new Map([[numberedParagraph, { size: 16, first: 2, left: 0, right: 0 }]]);
+test.normalizeAutomaticNumberingSpacing(numberingXml, null, [numberedDocument], [numberedParagraph], numberingFindings, numberingRules);
 const number = Array.from(numberingXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "num")).find((item) => item.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "numId") === "42");
 const normalizedAbstractId = number.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "abstractNumId")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val");
 assert.notEqual(normalizedAbstractId, "42");
@@ -67,6 +74,10 @@ const normalizedAbstract = Array.from(numberingXml.getElementsByTagNameNS("http:
 assert.equal(normalizedAbstract.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "suff")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val"), "space");
 assert.equal(normalizedAbstract.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tabs").length, 0);
 assert.equal(normalizedAbstract.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ind").length, 0);
+const paragraphIndent = numberedParagraph.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ind")[0];
+assert.equal(paragraphIndent.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "left"), "0");
+assert.equal(paragraphIndent.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "firstLine"), "640");
+assert.equal(paragraphIndent.hasAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "firstLineChars"), false);
 assert.ok(numberingFindings.some((item) => item.code === "automatic_number_spacing_normalized" && item.applied));
 const revisionXml = new DOMParser().parseFromString('<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:r><w:t>正文</w:t></w:r><w:hyperlink><w:r><w:t>链接</w:t></w:r></w:hyperlink><w:ins><w:hyperlink><w:r><w:t>新增</w:t></w:r></w:hyperlink></w:ins><w:del><w:r><w:t>删除</w:t></w:r></w:del><w:moveFrom><w:r><w:t>移出</w:t></w:r></w:moveFrom><w:moveTo><w:r><w:t>移入</w:t></w:r></w:moveTo></w:p>', 'application/xml');
 assert.equal(test.visibleText(revisionXml.documentElement), "正文链接新增移入");

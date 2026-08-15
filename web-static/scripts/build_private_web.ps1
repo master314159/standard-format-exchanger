@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 $WebRoot = Split-Path -Parent $PSScriptRoot
 $ProjectRoot = Split-Path -Parent $WebRoot
-$Version = "1.3.7"
+$Version = "1.3.8"
 $DistParent = Join-Path $ProjectRoot "dist-web"
 $DistRoot = Join-Path $DistParent "gongwen-formatter-static-web-v$Version-private"
 $ZipPath = Join-Path $DistParent "gongwen-formatter-static-web-v$Version-private.zip"

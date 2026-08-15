@@ -22,7 +22,7 @@ from lxml import etree
 from helpers import inject_revision, make_sample_docx, revision_count
 from gongwen_formatter.font_embedder import prepare_font_plan
 from gongwen_formatter.processor import process_batch, process_file
-from gongwen_formatter.profile import load_builtin_profile, profile_from_dict, profile_to_dict
+from gongwen_formatter.profile import load_builtin_profile, load_profile, profile_from_dict, profile_to_dict
 from gongwen_formatter.security import sha256_file
 
 
@@ -107,6 +107,10 @@ class ProcessingTests(unittest.TestCase):
             normalized_indent = level_ppr.find(qn("w:ind"))
             self.assertTrue(normalized_indent is None or qn("w:left") not in normalized_indent.attrib)
             self.assertTrue(normalized_indent is None or qn("w:hanging") not in normalized_indent.attrib)
+            paragraph_indent = output.paragraphs[2]._p.pPr.find(qn("w:ind"))
+            self.assertEqual(paragraph_indent.get(qn("w:left")), "0")
+            self.assertEqual(paragraph_indent.get(qn("w:firstLine")), "640")
+            self.assertNotIn(qn("w:firstLineChars"), paragraph_indent.attrib)
             original = next(
                 item for item in numbering.findall(qn("w:abstractNum"))
                 if item.get(qn("w:abstractNumId")) == "42"
@@ -115,6 +119,31 @@ class ProcessingTests(unittest.TestCase):
             self.assertTrue(any(item.code == "automatic_number_spacing_normalized" and item.applied for item in result.findings))
             with zipfile.ZipFile(str(result.output_path), "r") as archive:
                 self.assertFalse(any(name.startswith("word/header") for name in archive.namelist()))
+
+    def test_numbering_inherited_from_source_style_survives_style_replacement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = make_sample_docx(Path(temp) / "样式继承自动编号.docx", with_table=False)
+            document = Document(str(source))
+            paragraph = document.paragraphs[2]
+            add_large_gap_numbering(document, [paragraph], num_id=43)
+            direct_num_pr = paragraph._p.pPr.find(qn("w:numPr"))
+            paragraph._p.pPr.remove(direct_num_pr)
+            source_style = document.styles.add_style("Source Numbered Body", 1)
+            source_style._element.get_or_add_pPr().append(direct_num_pr)
+            paragraph.style = source_style
+            document.save(str(source))
+
+            result = process_file(source, load_builtin_profile(), stamp="style-numbering")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            output_paragraph = output.paragraphs[2]
+            self.assertEqual(output_paragraph._p.pPr.numPr.numId.val, 43)
+            self.assertEqual(output_paragraph._p.pPr.numPr.ilvl.val, 0)
+            paragraph_indent = output_paragraph._p.pPr.find(qn("w:ind"))
+            self.assertEqual(paragraph_indent.get(qn("w:left")), "0")
+            self.assertEqual(paragraph_indent.get(qn("w:firstLine")), "640")
+            self.assertTrue(any(item.code == "style_numbering_materialized" for item in result.findings))
 
     def test_automatic_numbering_shared_with_table_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -393,7 +422,17 @@ class ProcessingTests(unittest.TestCase):
             self.assertTrue(summary.exists())
 
     def test_wps_font_plan_prefers_real_installed_official_fonts(self):
-        profile = load_builtin_profile()
+        # The default network-college profile deliberately requires its
+        # bundled fonts.  Use the legacy-compatible GB/T profile here to
+        # verify the separate system-font preference path deterministically.
+        profile = load_profile(
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "gongwen_formatter"
+            / "assets"
+            / "profiles"
+            / "gbt9704_2012_body_v1.json"
+        )
         installed = {
             "方正小标宋简体",
             "仿宋_GB2312",

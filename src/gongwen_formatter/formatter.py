@@ -267,7 +267,7 @@ def _set_character_indents(paragraph, first_line_chars=0, left_chars=0, right_ch
         ind.set(qn("w:rightChars"), str(int(right_chars * 100)))
 
 
-def _num_id_from_ppr(ppr):
+def _num_info_from_ppr(ppr):
     if ppr is None:
         return None
     num_pr = ppr.find(qn("w:numPr"))
@@ -280,10 +280,22 @@ def _num_id_from_ppr(ppr):
         value = int(num_id.get(qn("w:val")))
     except (TypeError, ValueError):
         return None
-    return value if value > 0 else None
+    if value <= 0:
+        return None
+    level = num_pr.find(qn("w:ilvl"))
+    try:
+        level_value = int(level.get(qn("w:val"))) if level is not None else 0
+    except (TypeError, ValueError):
+        level_value = 0
+    return value, max(0, level_value)
 
 
-def _style_numbering_map(document):
+def _num_id_from_ppr(ppr):
+    info = _num_info_from_ppr(ppr)
+    return info[0] if info is not None else None
+
+
+def _style_numbering_info_map(document):
     """Resolve paragraph-style numbering, including based-on inheritance."""
 
     raw = {}
@@ -291,7 +303,7 @@ def _style_numbering_map(document):
         element = style._element
         based_on = element.find(qn("w:basedOn"))
         raw[style.style_id] = (
-            _num_id_from_ppr(element.find(qn("w:pPr"))),
+            _num_info_from_ppr(element.find(qn("w:pPr"))),
             based_on.get(qn("w:val")) if based_on is not None else None,
         )
 
@@ -314,6 +326,43 @@ def _style_numbering_map(document):
     for style_id in raw:
         resolve(style_id)
     return resolved
+
+
+def _style_numbering_map(document):
+    return {
+        style_id: info[0] if info is not None else None
+        for style_id, info in _style_numbering_info_map(document).items()
+    }
+
+
+def _effective_num_info(paragraph_element, style_numbering):
+    ppr = paragraph_element.find(qn("w:pPr"))
+    direct = _num_info_from_ppr(ppr)
+    if direct is not None:
+        return direct
+    if ppr is None:
+        return None
+    style = ppr.find(qn("w:pStyle"))
+    if style is None:
+        return None
+    return style_numbering.get(style.get(qn("w:val")))
+
+
+def _materialize_style_numbering(paragraph, numbering_info):
+    """Keep numbering that would otherwise disappear when a style is replaced."""
+
+    if numbering_info is None or _num_info_from_ppr(paragraph._p.find(qn("w:pPr"))) is not None:
+        return False
+    num_id, level_value = numbering_info
+    ppr = paragraph._p.get_or_add_pPr()
+    num_pr = OxmlElement("w:numPr")
+    level = OxmlElement("w:ilvl")
+    level.set(qn("w:val"), str(level_value))
+    num_id_element = OxmlElement("w:numId")
+    num_id_element.set(qn("w:val"), str(num_id))
+    num_pr.extend((level, num_id_element))
+    ppr.insert(0, num_pr)
+    return True
 
 
 def _effective_num_id(paragraph_element, style_numbering):
@@ -370,7 +419,42 @@ def _normalize_numbering_level_spacing(level):
         ppr.remove(ind)
 
 
-def normalize_automatic_numbering_spacing(document, formatted_paragraphs, findings):
+def _set_word_compatible_numbered_indent(paragraph, rule):
+    """Write a physical first-line fallback for Word/WPS automatic lists.
+
+    Word applies numbering geometry before character-based paragraph indents
+    in several DOC/WPS conversion cases.  A direct twip value keeps the list
+    marker at the requested first-line position while wrapped lines return to
+    the paragraph's left edge.  Non-numbered paragraphs continue to use the
+    character-based setting so they scale naturally with edited font sizes.
+    """
+
+    ppr = paragraph._p.get_or_add_pPr()
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.append(ind)
+    for attribute in (
+        "firstLine",
+        "hanging",
+        "firstLineChars",
+        "hangingChars",
+        "left",
+        "start",
+        "right",
+        "end",
+        "leftChars",
+        "rightChars",
+    ):
+        ind.attrib.pop(qn("w:" + attribute), None)
+    twips_per_character = max(1, int(round(float(rule.size_pt) * 20.0)))
+    ind.set(qn("w:left"), str(int(round(float(rule.left_indent_chars) * twips_per_character))))
+    ind.set(qn("w:firstLine"), str(int(round(float(rule.first_line_chars) * twips_per_character))))
+    if rule.right_indent_chars:
+        ind.set(qn("w:right"), str(int(round(float(rule.right_indent_chars) * twips_per_character))))
+
+
+def normalize_automatic_numbering_spacing(document, formatted_paragraphs, findings, paragraph_rules=None):
     """Normalize Word/WPS automatic-list spacing without touching shared lists."""
 
     target_ids = {id(paragraph._p) for paragraph in formatted_paragraphs}
@@ -397,10 +481,25 @@ def normalize_automatic_numbering_spacing(document, formatted_paragraphs, findin
             if num_id is not None:
                 usage.setdefault(num_id, []).append(paragraph_element)
 
-    target_num_ids = {
-        _effective_num_id(paragraph._p, style_numbering)
-        for paragraph in formatted_paragraphs
-    }
+    paragraph_rules = paragraph_rules or {}
+    target_num_ids = set()
+    for paragraph in formatted_paragraphs:
+        num_id = _effective_num_id(paragraph._p, style_numbering)
+        if num_id is None:
+            continue
+        target_num_ids.add(num_id)
+        rule = paragraph_rules.get(id(paragraph._p))
+        if rule is not None:
+            _set_word_compatible_numbered_indent(paragraph, rule)
+            findings.append(
+                Finding(
+                    Severity.INFO,
+                    "automatic_number_word_indent_applied",
+                    "自动编号已写入 Word/WPS 兼容的物理首行缩进；换行后回到正文左边界",
+                    excerpt=short_excerpt(paragraph_visible_text(paragraph)),
+                    applied=True,
+                )
+            )
     target_num_ids.discard(None)
     if not target_num_ids:
         return
@@ -1277,10 +1376,12 @@ def remove_empty_manual_page_breaks(document, findings):
 def format_document(source_path, output_path, analysis, profile, font_plan, inspection=None):
     document = Document(str(source_path))
     findings = list(analysis.findings)
+    original_style_numbering = _style_numbering_info_map(document)
     resolved_styles = _ensure_styles(document, profile, font_plan)
     apply_page_geometry(document, profile, inspection, findings)
     paragraph_map = analysis.paragraph_map()
     formatted_paragraphs = []
+    formatted_paragraph_rules = {}
 
     for index, paragraph in enumerate(document.paragraphs):
         item = paragraph_map.get(index)
@@ -1298,9 +1399,23 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
         if rule is None:
             continue
         original_rpr = _capture_run_properties(paragraph)
+        inherited_numbering = _effective_num_info(paragraph._p, original_style_numbering)
+        if _materialize_style_numbering(paragraph, inherited_numbering):
+            findings.append(
+                Finding(
+                    Severity.INFO,
+                    "style_numbering_materialized",
+                    "原段落的自动编号来自旧样式；已将编号直接保存在段落中，避免应用新格式后编号丢失",
+                    index,
+                    short_excerpt(visible_text),
+                    applied=True,
+                    confidence=item.confidence,
+                )
+            )
         paragraph.style = resolved_styles[item.role]
         _configure_paragraph_format(paragraph, rule, item.role)
         formatted_paragraphs.append(paragraph)
+        formatted_paragraph_rules[id(paragraph._p)] = rule
         if (
             item.role in (ParagraphRole.BODY, ParagraphRole.OTHER)
             and rule.alignment == "justify"
@@ -1403,7 +1518,12 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
             original_rpr_by_id=original_rpr,
         )
 
-    normalize_automatic_numbering_spacing(document, formatted_paragraphs, findings)
+    normalize_automatic_numbering_spacing(
+        document,
+        formatted_paragraphs,
+        findings,
+        paragraph_rules=formatted_paragraph_rules,
+    )
     if analysis.document_type == DocumentType.GENERIC:
         remove_empty_manual_page_breaks(document, findings)
     format_tables(document, profile, font_plan, findings)

@@ -7,7 +7,7 @@ param(
     [string]$LicenseDocument = "",
     [string]$TemplateFontDir = "",
     [switch]$IncludeCompatibilityLauncher,
-    [string]$ReleaseVersion = "1.6.10",
+    [string]$ReleaseVersion = "1.6.11",
     [int]$MaxPackageMB = 80
 )
 
@@ -51,8 +51,30 @@ if (-not (Test-Path -LiteralPath $PythonExe)) {
     }
 }
 
-if (-not (Test-Path -LiteralPath $VenvPython)) {
+$VenvUsable = $false
+if (Test-Path -LiteralPath $VenvPython) {
+    try {
+        & $VenvPython -c "import sys; print(sys.executable)" *> $null
+        $VenvUsable = ($LASTEXITCODE -eq 0)
+    } catch {
+        $VenvUsable = $false
+    }
+}
+if (-not $VenvUsable) {
+    # Python virtual environments contain an absolute base-runtime path and
+    # become unusable when the portable source tree is moved to another drive.
+    $ResolvedBuildRootForVenv = [System.IO.Path]::GetFullPath($BuildRoot).TrimEnd('\') + '\'
+    $ResolvedVenvRoot = [System.IO.Path]::GetFullPath($VenvRoot)
+    if (-not $ResolvedVenvRoot.StartsWith($ResolvedBuildRootForVenv, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to recreate a virtual environment outside the build directory."
+    }
+    if (Test-Path -LiteralPath $VenvRoot) {
+        Remove-Item -LiteralPath $VenvRoot -Recurse -Force
+    }
     & $PythonExe -m venv $VenvRoot
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $VenvPython)) {
+        throw "Failed to recreate the Python 3.8 build environment."
+    }
 }
 
 $RequiredWheels = @(

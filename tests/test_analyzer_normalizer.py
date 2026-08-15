@@ -54,6 +54,36 @@ class AnalyzerNormalizerTests(unittest.TestCase):
             self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.HEADING_2)
             self.assertGreaterEqual(analysis.paragraphs[0].confidence, 0.95)
 
+    def test_explanatory_numbered_sentence_with_heading_style_is_downgraded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "misleading-outline.docx"
+            document = Document()
+            document.add_paragraph("课程大纲模板")
+            paragraph = document.add_paragraph(
+                "1.编制依据：需说明文件编号、文件名称以及文件来源（公司文件、外来文件或用户要求等）",
+                style="Heading 3",
+            )
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.BODY)
+            self.assertTrue(
+                any(item.code == "implausible_existing_outline_downgraded" for item in analysis.findings)
+            )
+
+    def test_short_explicit_heading_with_terminal_punctuation_is_preserved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "short-heading-punctuation.docx"
+            document = Document()
+            document.add_paragraph("课程大纲模板")
+            document.add_paragraph("一、工作安排。", style="Heading 1")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.HEADING_1)
+
     def test_document_type_and_roles(self):
         with tempfile.TemporaryDirectory() as temp:
             path = make_sample_docx(Path(temp) / "sample.docx", "通知")

@@ -138,7 +138,7 @@ def main():
             fonts[role] = payload
     bundle = {
         "ready": True,
-        "version": "1.3.7",
+        "version": "1.3.8",
         "privateUseOnly": True,
         "manifestSha256": sha256(manifest_path),
         "fonts": fonts,

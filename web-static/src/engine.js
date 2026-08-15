@@ -328,7 +328,18 @@
     if (!indent.attributes.length && !indent.childNodes.length) pPr.removeChild(indent);
   }
 
-  function normalizeAutomaticNumberingSpacing(numberingXml, stylesXml, storyRoots, formattedParagraphs, findings) {
+  function setWordCompatibleNumberedIndent(paragraph, rule) {
+    var pPr = ensureDirect(paragraph, "pPr", true);
+    removeDirect(pPr, "ind");
+    var indent = createW(paragraph.ownerDocument, "ind");
+    var twipsPerCharacter = Math.max(1, Math.round(Number(rule.size || 0) * 20));
+    setW(indent, "left", Math.round(Number(rule.left || 0) * twipsPerCharacter));
+    setW(indent, "firstLine", Math.round(Number(rule.first || 0) * twipsPerCharacter));
+    if (rule.right) setW(indent, "right", Math.round(Number(rule.right) * twipsPerCharacter));
+    pPr.appendChild(indent);
+  }
+
+  function normalizeAutomaticNumberingSpacing(numberingXml, stylesXml, storyRoots, formattedParagraphs, findings, paragraphRules) {
     if (!formattedParagraphs.length) return;
     var target = new Set(formattedParagraphs);
     var styleNumbers = styleNumberingMap(stylesXml);
@@ -343,7 +354,14 @@
     var targetNumbers = {};
     formattedParagraphs.forEach(function (paragraph) {
       var numId = effectiveNumberId(paragraph, styleNumbers);
-      if (numId) targetNumbers[numId] = true;
+      if (numId) {
+        targetNumbers[numId] = true;
+        var rule = paragraphRules && paragraphRules.get(paragraph);
+        if (rule) {
+          setWordCompatibleNumberedIndent(paragraph, rule);
+          findings.push(finding("info", "automatic_number_word_indent_applied", "自动编号已写入 Word/WPS 兼容的物理首行缩进；换行后回到正文左边界", "文档", visibleText(paragraph), true));
+        }
+      }
     });
     if (!Object.keys(targetNumbers).length) return;
     if (!numberingXml) {
@@ -537,8 +555,20 @@
   function detectRole(text, index, total, paragraph, context) {
     var value = text.trim();
     function headingText(maxLength) { return value.replace(/\s+/g, "").length <= maxLength && !/[。！？；;]/.test(value); }
+    function explanatoryBody() {
+      var compact = value.replace(/\s+/g, "");
+      var numbered = /^\d+(?:[.．、]|\s+)|^[（(]\d+[）)]/.test(value);
+      if (/[。！？；;]$/.test(compact)) return compact.length >= 25 || (numbered && /[：:，,、]/.test(compact));
+      if (!numbered) return false;
+      var punctuation = compact.match(/[，,、]/g) || [];
+      if (compact.length >= 45 && punctuation.length >= 2) return true;
+      var pieces = compact.split(/[：:]/, 2);
+      return pieces.length > 1 && compact.length >= 30 && /(?:需|应|必须|包括|用于|说明|要求|例如|如|等)/.test(pieces[1]);
+    }
     var existingRole = existingOutlineRole(paragraph);
-    if (existingRole && value.length <= 200) return { role: existingRole, confidence: 0.97 };
+    var rejectedExistingOutline = !!(existingRole && (value.replace(/\s+/g, "").length > 100 || explanatoryBody()));
+    if (existingRole && !rejectedExistingOutline) return { role: existingRole, confidence: 0.97 };
+    if (rejectedExistingOutline) return { role: "body", confidence: 0.9, outlineDowngraded: true };
     if (/^第[一二三四五六七八九十百零〇0-9]+节\s*/.test(value) && headingText(100)) return { role: "heading_2", confidence: 0.95 };
     if (/^第[一二三四五六七八九十百零〇0-9]+(?:章|部分|篇)\s*/.test(value) && headingText(100)) return { role: "heading_1", confidence: 0.95 };
     var decimal = value.match(/^(\d{1,3}(?:\.\d{1,3}){1,3})(?:[.．、]|\s+|(?=[^\d.]))\s*/);
@@ -1439,6 +1469,7 @@
       visibleTexts: visibleTexts
     };
     var formattedParagraphs = [];
+    var formattedParagraphRules = new Map();
     if (progress) progress(30, "正文排版");
     nonEmpty.forEach(function (item, roleIndex) {
       var roleInfo = detectRole(item.text, roleIndex, nonEmpty.length, item.element, roleContext);
@@ -1449,14 +1480,19 @@
       }
       var normalized = normalizeSimpleParagraph(item.element, roleInfo.role);
       if (normalized) findings.push(finding("info", "text_normalized", "已执行有限文字规范化", location, normalized.newText, true));
-      formatParagraph(item.element, roleInfo.role, activeProfile[roleInfo.role] || activeProfile.other, fonts, findings, location);
+      var paragraphRule = activeProfile[roleInfo.role] || activeProfile.other;
+      formatParagraph(item.element, roleInfo.role, paragraphRule, fonts, findings, location);
       formattedParagraphs.push(item.element);
+      formattedParagraphRules.set(item.element, paragraphRule);
+      if (roleInfo.outlineDowngraded) {
+        findings.push(finding("warning", "implausible_existing_outline_downgraded", "原段落带有标题/大纲样式，但内容更像完整说明文字；已按正文处理并从导航大纲移除", location, visibleText(item.element), true));
+      }
       findings.push(finding("info", "paragraph_formatted", "已按 " + roleInfo.role + " 角色应用格式", location, visibleText(item.element), true));
       if (Object.prototype.hasOwnProperty.call(OUTLINE_LEVELS, roleInfo.role)) {
         findings.push(finding("info", "outline_level_applied", "已设置为大纲 " + (OUTLINE_LEVELS[roleInfo.role] + 1) + " 级，可在 Word/WPS 导航窗格和目录中识别", location, visibleText(item.element), true));
       }
     });
-    normalizeAutomaticNumberingSpacing(numberingXml, stylesXml, storyRoots, formattedParagraphs, findings);
+    normalizeAutomaticNumberingSpacing(numberingXml, stylesXml, storyRoots, formattedParagraphs, findings, formattedParagraphRules);
     if (progress) progress(55, "表格规范化");
     formatTables(documentXml, fonts, findings, activeProfile, selectedProfile.page);
     zip.file("word/document.xml", serializeXml(documentXml));
@@ -1476,7 +1512,7 @@
       findings: findings,
       outputBlob: outputBlob,
       outputName: fileStem(inspection.file.name) + "_已规范.docx",
-      profileName: selectedProfile.name + "（静态网页版 v1.3.7）"
+      profileName: selectedProfile.name + "（静态网页版 v1.3.8）"
     };
     result.templateName = template && template.name ? template.name : "";
     result.changedCount = findings.filter(function (item) { return item.applied; }).length;
@@ -1489,7 +1525,7 @@
   }
 
   global.GongwenEngine = {
-    version: "1.3.7",
+    version: "1.3.8",
     builtInProfiles: Object.keys(BUILTIN_PROFILES).map(function (key) { return { id: BUILTIN_PROFILES[key].id, name: BUILTIN_PROFILES[key].name }; }),
     inspect: inspect,
     inspectTemplate: inspectTemplate,
