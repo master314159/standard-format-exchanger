@@ -7,7 +7,7 @@ param(
     [string]$LicenseDocument = "",
     [string]$TemplateFontDir = "",
     [switch]$IncludeCompatibilityLauncher,
-    [string]$ReleaseVersion = "1.6.11",
+    [string]$ReleaseVersion = "1.6.12",
     [int]$MaxPackageMB = 80
 )
 

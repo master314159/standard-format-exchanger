@@ -46,6 +46,51 @@ const punctuatedHeadingXml = new DOMParser().parseFromString('<w:p xmlns:w="http
 assert.equal(test.detectRole("一、工作安排。", 5, 20, punctuatedHeadingXml.documentElement, { arabicTop: false }).role, "heading_1");
 assert.equal(test.detectRole("1. 这是正文列表内容，包含完整句子和句号，不应被程序误加粗。", 5, 20).role, "body");
 assert.equal(test.detectRole("（1）这是另一条正文说明；同样不属于四级标题。", 6, 20).role, "body");
+assert.equal(test.detectRole("附件1：课程大纲模板", 0, 20).role, "attachment");
+
+const frontMatterXml = new DOMParser().parseFromString('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>附件1：课程大纲模板</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>课程名称</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>《****（课程名称）》课程大纲（宋体三号，加粗，居中）</w:t></w:r></w:p></w:body></w:document>', 'application/xml');
+const frontMatterParagraphs = Array.from(frontMatterXml.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "p")).map((element) => ({ element, text: test.visibleText(element) }));
+assert.equal(test.visibleText(test.primaryTitleElement(frontMatterParagraphs)), "《****（课程名称）》课程大纲（宋体三号，加粗，居中）");
+
+const autoHeadingDocument = new DOMParser().parseFromString('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="51"/></w:numPr></w:pPr><w:r><w:t>课程结构</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="52"/></w:numPr></w:pPr><w:r><w:t>***技术与工具</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="53"/></w:numPr></w:pPr><w:r><w:t>编制依据：需说明文件编号、文件名称以及文件来源（公司文件、外来文件或用户要求等）。</w:t></w:r></w:p></w:body></w:document>', 'application/xml');
+const autoHeadingNumbering = new DOMParser().parseFromString('<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="51"><w:lvl w:ilvl="0"><w:numFmt w:val="chineseCounting"/><w:lvlText w:val="（%1）"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="52"><w:lvl w:ilvl="0"><w:numFmt w:val="chineseCounting"/><w:lvlText w:val="第%1章："/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="53"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="51"><w:abstractNumId w:val="51"/></w:num><w:num w:numId="52"><w:abstractNumId w:val="52"/></w:num><w:num w:numId="53"><w:abstractNumId w:val="53"/></w:num></w:numbering>', 'application/xml');
+const autoHeadingParagraphs = Array.from(autoHeadingDocument.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "p")).map((element) => ({ element, text: test.visibleText(element) }));
+const autoHeadingRoles = test.automaticNumberingRoleMap(autoHeadingNumbering, null, autoHeadingParagraphs);
+assert.equal(autoHeadingRoles.get(autoHeadingParagraphs[0].element).role, "heading_2");
+assert.equal(autoHeadingRoles.get(autoHeadingParagraphs[1].element).role, "heading_1");
+assert.equal(autoHeadingRoles.has(autoHeadingParagraphs[2].element), false);
+
+const stylesForRepair = new DOMParser().parseFromString('<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:numPr><w:numId w:val="88"/></w:numPr><w:ind w:firstLineChars="0"/></w:pPr><w:rPr><w:rFonts w:eastAsia="宋体"/><w:sz w:val="20"/></w:rPr></w:style></w:styles>', 'application/xml');
+const repairedProfile = {
+  title: { familyRole: "title", size: 22, align: "center", first: 0, line: 30, bold: false },
+  subtitle: { familyRole: "kai", size: 16, align: "center", first: 0, line: 30, bold: false },
+  recipient: { familyRole: "body", size: 16, align: "left", first: 0, line: 30, bold: false },
+  body: { familyRole: "body", size: 16, align: "both", first: 2, line: 30, bold: false },
+  heading_1: { familyRole: "hei", size: 16, align: "left", first: 2, line: 30, bold: false },
+  heading_2: { familyRole: "kai", size: 16, align: "left", first: 2, line: 30, bold: false },
+  heading_3: { familyRole: "body", size: 16, align: "left", first: 2, line: 30, bold: false },
+  heading_4: { familyRole: "body", size: 16, align: "left", first: 2, line: 30, bold: false },
+  attachment: { familyRole: "body", size: 16, align: "left", first: 0, line: 30, bold: false },
+  signature: { familyRole: "body", size: 16, align: "center", first: 0, line: 30, bold: false },
+  date: { familyRole: "body", size: 16, align: "center", first: 0, line: 30, bold: false },
+  other: { familyRole: "body", size: 16, align: "left", first: 0, line: 30, bold: false }
+};
+const repairedStyles = test.ensureDocumentStyles(stylesForRepair, repairedProfile, {
+  title: { family: "FZXiaoBiaoSong-B05", displayFamily: "方正小标宋_GBK" },
+  body: { family: "FZFangSong-Z02", displayFamily: "方正仿宋_GBK" },
+  hei: { family: "SimHei", displayFamily: "黑体" },
+  kai: { family: "FZKai-Z03S", displayFamily: "方正楷体_GB2312" },
+  fallback: { family: "Noto Serif CJK SC", displayFamily: "思源宋体" }
+});
+const repairedHeading1 = Array.from(stylesForRepair.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "style")).find((style) => style.getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "styleId") === repairedStyles.heading_1);
+assert.equal(repairedHeading1.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "numPr").length, 0);
+assert.equal(repairedHeading1.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "outlineLvl")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "val"), "0");
+assert.equal(repairedHeading1.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "ind")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "firstLineChars"), "200");
+assert.equal(repairedHeading1.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "rFonts")[0].getAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "eastAsia"), "黑体");
+assert.equal(repairedHeading1.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "qFormat").length, 1);
+
+const formGridXml = new DOMParser().parseFromString('<w:tbl xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>课程名称</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>课程编码</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>编修单位</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:t>编修人</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>', 'application/xml');
+assert.equal(test.tableHasHeaderRow(formGridXml.documentElement, Array.from(formGridXml.documentElement.getElementsByTagNameNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main", "tr"))), false);
 assert.equal(test.detectDocumentType("年度工作报告.docx", []).type, "报告");
 assert.equal(test.sha256Fallback(new TextEncoder().encode("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 const conflictingBoldXml = new DOMParser().parseFromString('<w:r xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:rPr><w:b w:val="0"/><w:bCs w:val="true"/></w:rPr><w:t>正文</w:t></w:r>', 'application/xml');

@@ -31,13 +31,19 @@ R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
-def add_large_gap_numbering(document, paragraphs, num_id=42):
+def add_large_gap_numbering(
+    document,
+    paragraphs,
+    num_id=42,
+    level_text="%1.",
+    number_format="decimal",
+):
     numbering = document.part.numbering_part.element
     abstract = OxmlElement("w:abstractNum")
     abstract.set(qn("w:abstractNumId"), str(num_id))
     level = OxmlElement("w:lvl")
     level.set(qn("w:ilvl"), "0")
-    for name, value in (("start", "1"), ("numFmt", "decimal"), ("lvlText", "%1."), ("suff", "tab")):
+    for name, value in (("start", "1"), ("numFmt", number_format), ("lvlText", level_text), ("suff", "tab")):
         element = OxmlElement("w:" + name)
         element.set(qn("w:val"), value)
         level.append(element)
@@ -79,6 +85,113 @@ def add_large_gap_numbering(document, paragraphs, num_id=42):
 
 
 class ProcessingTests(unittest.TestCase):
+    def test_network_course_outline_uses_selected_profile_not_source_instructions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "课程大纲截图等价样本.docx"
+            document = Document()
+            document.add_paragraph("附件1：课程大纲模板")
+            table = document.add_table(rows=3, cols=4)
+            labels = (
+                (0, 0, "课程名称"),
+                (0, 2, "课程编码"),
+                (1, 0, "编（修）单位"),
+                (1, 2, "编（修）人与工号"),
+                (2, 0, "审定人（组）"),
+                (2, 2, "审定日期"),
+            )
+            for row, column, text in labels:
+                table.cell(row, column).text = text
+            # Deliberately conflicting source formatting/instructions must not
+            # override the selected network-college profile.
+            for row in table.rows:
+                for cell in row.cells:
+                    for run in cell.paragraphs[0].runs:
+                        run.font.name = "宋体"
+                        run.font.bold = cell.text in ("课程名称", "审定日期")
+            title = document.add_paragraph("《****（课程名称）》课程大纲（宋体三号，加粗，居中）")
+            title.alignment = 1
+            title.runs[0].font.name = "宋体"
+            document.add_paragraph("一、课程概述（宋体小四号，加粗）")
+            auto_h2 = document.add_paragraph("课程结构")
+            add_large_gap_numbering(
+                document,
+                [auto_h2],
+                num_id=71,
+                level_text="（%1）",
+                number_format="chineseCounting",
+            )
+            manual_chapter = document.add_paragraph("第一章 概论")
+            add_large_gap_numbering(document, [manual_chapter], num_id=72)
+            inherited = manual_chapter._p.pPr.find(qn("w:numPr"))
+            manual_chapter._p.pPr.remove(inherited)
+            numbered_source_style = document.styles.add_style("Source Numbered Chapter", 1)
+            numbered_source_style._element.get_or_add_pPr().append(inherited)
+            manual_chapter.style = numbered_source_style
+            auto_chapter = document.add_paragraph("***技术与工具")
+            add_large_gap_numbering(
+                document,
+                [auto_chapter],
+                num_id=73,
+                level_text="第%1章：",
+                number_format="chineseCounting",
+            )
+            document.add_paragraph("第三章 应用案例")
+            instruction = document.add_paragraph("理论讲授：教师讲解、演示等方式，介绍基本概念、原理和技术。")
+            add_large_gap_numbering(document, [instruction], num_id=74)
+            document.save(str(source))
+
+            profile = load_builtin_profile("network_college_text_v1")
+            plan = prepare_font_plan(profile)
+            result = process_file(source, profile, stamp="network-course-outline")
+
+            self.assertTrue(result.success, result.error_message)
+            output = Document(str(result.output_path))
+            output_title = output.paragraphs[1]
+            self.assertEqual(output_title.style.name, "GWF Title")
+            self.assertEqual(
+                output_title.runs[0]._r.get_or_add_rPr().rFonts.get(qn("w:eastAsia")),
+                plan[profile.styles["title"].font_role].family,
+            )
+            self.assertAlmostEqual(output_title.runs[0].font.size.pt, 22.0, places=1)
+
+            output_manual = output.paragraphs[4]
+            self.assertEqual(output_manual.style.style_id, "Heading1")
+            self.assertIsNone(output_manual._p.pPr.find(qn("w:numPr")))
+            self.assertEqual(output_manual._p.pPr.find(qn("w:outlineLvl")).get(qn("w:val")), "0")
+            output_auto = output.paragraphs[5]
+            self.assertIsNotNone(output_auto._p.pPr.find(qn("w:numPr")))
+            self.assertEqual(output_auto._p.pPr.find(qn("w:outlineLvl")).get(qn("w:val")), "0")
+            third_chapter = output.paragraphs[6]
+            self.assertEqual(third_chapter.style.style_id, "Heading1")
+            self.assertEqual(third_chapter._p.pPr.find(qn("w:outlineLvl")).get(qn("w:val")), "0")
+            self.assertEqual(output.paragraphs[7]._p.pPr.find(qn("w:outlineLvl")).get(qn("w:val")), "9")
+
+            heading_style = output.styles["Heading 1"]
+            heading_ppr = heading_style._element.get_or_add_pPr()
+            self.assertIsNone(heading_ppr.find(qn("w:numPr")))
+            self.assertEqual(heading_ppr.find(qn("w:outlineLvl")).get(qn("w:val")), "0")
+            self.assertEqual(heading_ppr.find(qn("w:ind")).get(qn("w:firstLineChars")), "200")
+            self.assertIsNotNone(heading_style._element.find(qn("w:qFormat")))
+            self.assertEqual(
+                heading_style._element.get_or_add_rPr().rFonts.get(qn("w:eastAsia")),
+                plan[profile.styles["heading_1"].font_role].family,
+            )
+
+            output_table = output.tables[0]
+            self.assertIsNone(output_table.rows[0]._tr.get_or_add_trPr().find(qn("w:tblHeader")))
+            body_family = plan[profile.tables.body_font_role].family
+            for row in output_table.rows:
+                for cell in row.cells:
+                    for paragraph in cell.paragraphs:
+                        for run in paragraph.runs:
+                            self.assertEqual(
+                                run._r.get_or_add_rPr().rFonts.get(qn("w:eastAsia")),
+                                body_family,
+                            )
+                            self.assertFalse(bool(run.bold))
+            self.assertTrue(any(item.code == "manual_numbering_preserved" for item in result.findings))
+            self.assertTrue(any(item.code == "table_form_grid_detected" for item in result.findings))
+
     def test_automatic_numbering_large_gap_is_normalized_safely(self):
         with tempfile.TemporaryDirectory() as temp:
             source = make_sample_docx(Path(temp) / "自动编号大间距.docx", with_table=False)

@@ -18,7 +18,100 @@ from gongwen_formatter.normalizer import normalize_chinese_punctuation, normaliz
 from gongwen_formatter.profile import load_builtin_profile
 
 
+def add_custom_numbering(document, paragraph, num_id, level_text, number_format):
+    numbering = document.part.numbering_part.element
+    abstract = OxmlElement("w:abstractNum")
+    abstract.set(qn("w:abstractNumId"), str(num_id))
+    level = OxmlElement("w:lvl")
+    level.set(qn("w:ilvl"), "0")
+    for name, value in (
+        ("start", "1"),
+        ("numFmt", number_format),
+        ("lvlText", level_text),
+        ("suff", "space"),
+    ):
+        node = OxmlElement("w:" + name)
+        node.set(qn("w:val"), value)
+        level.append(node)
+    abstract.append(level)
+    first_num = numbering.find(qn("w:num"))
+    if first_num is None:
+        numbering.append(abstract)
+    else:
+        numbering.insert(numbering.index(first_num), abstract)
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    reference = OxmlElement("w:abstractNumId")
+    reference.set(qn("w:val"), str(num_id))
+    num.append(reference)
+    numbering.append(num)
+    num_pr = OxmlElement("w:numPr")
+    ilvl = OxmlElement("w:ilvl")
+    ilvl.set(qn("w:val"), "0")
+    identifier = OxmlElement("w:numId")
+    identifier.set(qn("w:val"), str(num_id))
+    num_pr.extend((ilvl, identifier))
+    paragraph._p.get_or_add_pPr().insert(0, num_pr)
+
+
 class AnalyzerNormalizerTests(unittest.TestCase):
+    def test_attachment_front_matter_title_and_hidden_numbering_are_recognized(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "课程大纲截图等价样本.docx"
+            document = Document()
+            document.add_paragraph("附件1：课程大纲模板")
+            form = document.add_table(rows=3, cols=4)
+            form.cell(0, 0).text = "课程名称"
+            form.cell(0, 2).text = "课程编码"
+            form.cell(1, 0).text = "编（修）单位"
+            form.cell(1, 2).text = "编（修）人与工号"
+            title = document.add_paragraph("《****（课程名称）》课程大纲（宋体三号，加粗，居中）")
+            title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            document.add_paragraph("一、课程概述（宋体小四号，加粗）")
+            auto_h2 = document.add_paragraph("课程结构")
+            add_custom_numbering(document, auto_h2, 71, "（%1）", "chineseCounting")
+            document.add_paragraph("第一章 概论")
+            auto_chapter = document.add_paragraph("***技术与工具")
+            add_custom_numbering(document, auto_chapter, 72, "第%1章：", "chineseCounting")
+            numbered_instruction = document.add_paragraph("理论讲授：教师讲解、演示等方式，介绍基本概念和原理。")
+            add_custom_numbering(document, numbered_instruction, 73, "%1.", "decimal")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.ATTACHMENT)
+            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.TITLE)
+            self.assertEqual(analysis.paragraphs[2].role, ParagraphRole.HEADING_1)
+            self.assertEqual(analysis.paragraphs[3].role, ParagraphRole.HEADING_2)
+            self.assertEqual(analysis.paragraphs[4].role, ParagraphRole.HEADING_1)
+            self.assertEqual(analysis.paragraphs[5].role, ParagraphRole.HEADING_1)
+            self.assertEqual(analysis.paragraphs[6].role, ParagraphRole.BODY)
+            self.assertEqual(
+                sum(item.code == "automatic_numbering_role_inferred" for item in analysis.findings),
+                2,
+            )
+
+    def test_malformed_numbering_level_does_not_abort_other_formatting(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "异常编号层级.docx"
+            document = Document()
+            paragraph = document.add_paragraph("异常来源但仍可识别的章节")
+            add_custom_numbering(document, paragraph, 81, "第%1章：", "chineseCounting")
+            abstract = next(
+                node
+                for node in document.part.numbering_part.element.findall(qn("w:abstractNum"))
+                if node.get(qn("w:abstractNumId")) == "81"
+            )
+            abstract.find(qn("w:lvl")).set(qn("w:ilvl"), "not-a-number")
+            paragraph._p.pPr.numPr.ilvl.set(qn("w:val"), "not-a-number")
+            document.add_paragraph("其余正文仍应继续处理。")
+            document.save(str(path))
+
+            analysis = analyze_document(path)
+
+            self.assertEqual(analysis.paragraphs[0].role, ParagraphRole.HEADING_1)
+            self.assertEqual(analysis.paragraphs[1].role, ParagraphRole.BODY)
+
     def test_visible_inline_revision_text_participates_in_analysis(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "inline-revision.docx"

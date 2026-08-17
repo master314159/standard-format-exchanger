@@ -3,6 +3,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml.ns import qn
 
 from .models import (
     DocumentAnalysis,
@@ -241,6 +242,212 @@ def _existing_outline_role(paragraph):
     return None
 
 
+def _numbering_info_from_ppr(ppr):
+    """Return ``(numId, ilvl)`` without rendering a Word list label."""
+
+    if ppr is None:
+        return None
+    num_pr = ppr.find(qn("w:numPr"))
+    if num_pr is None:
+        return None
+    num_id = num_pr.find(qn("w:numId"))
+    if num_id is None:
+        return None
+    try:
+        num_id_value = int(num_id.get(qn("w:val")))
+    except (TypeError, ValueError):
+        return None
+    if num_id_value <= 0:
+        return None
+    ilvl = num_pr.find(qn("w:ilvl"))
+    try:
+        ilvl_value = int(ilvl.get(qn("w:val"))) if ilvl is not None else 0
+    except (TypeError, ValueError):
+        ilvl_value = 0
+    return num_id_value, max(0, ilvl_value)
+
+
+def _style_numbering_info(document):
+    raw = {}
+    for style in document.styles:
+        element = style._element
+        based_on = element.find(qn("w:basedOn"))
+        raw[style.style_id] = (
+            _numbering_info_from_ppr(element.find(qn("w:pPr"))),
+            based_on.get(qn("w:val")) if based_on is not None else None,
+        )
+    resolved = {}
+
+    def resolve(style_id, seen=None):
+        if not style_id:
+            return None
+        if style_id in resolved:
+            return resolved[style_id]
+        seen = set(seen or ())
+        if style_id in seen:
+            return None
+        seen.add(style_id)
+        direct, parent = raw.get(style_id, (None, None))
+        value = direct if direct is not None else resolve(parent, seen)
+        resolved[style_id] = value
+        return value
+
+    for style_id in raw:
+        resolve(style_id)
+    return resolved
+
+
+def _effective_numbering_info(paragraph, style_numbering):
+    ppr = paragraph._p.find(qn("w:pPr"))
+    direct = _numbering_info_from_ppr(ppr)
+    if direct is not None:
+        return direct
+    if ppr is None:
+        return None
+    style = ppr.find(qn("w:pStyle"))
+    return style_numbering.get(style.get(qn("w:val"))) if style is not None else None
+
+
+def _numbering_level_descriptions(document):
+    """Resolve the label format hidden behind Word/WPS automatic numbering."""
+
+    try:
+        numbering = document.part.numbering_part.element
+    except (AttributeError, KeyError):
+        return {}
+    abstract_by_id = {
+        node.get(qn("w:abstractNumId")): node
+        for node in numbering.findall(qn("w:abstractNum"))
+    }
+    descriptions = {}
+    for num in numbering.findall(qn("w:num")):
+        num_id = num.get(qn("w:numId"))
+        abstract_ref = num.find(qn("w:abstractNumId"))
+        abstract = (
+            abstract_by_id.get(abstract_ref.get(qn("w:val")))
+            if abstract_ref is not None
+            else None
+        )
+        if abstract is None:
+            continue
+        levels = {}
+        for level in abstract.findall(qn("w:lvl")):
+            try:
+                level_index = int(level.get(qn("w:ilvl")) or "0")
+            except (TypeError, ValueError):
+                level_index = 0
+            levels[max(0, level_index)] = level
+        for override in num.findall(qn("w:lvlOverride")):
+            level = override.find(qn("w:lvl"))
+            try:
+                override_index = int(override.get(qn("w:ilvl")) or "0")
+            except (TypeError, ValueError):
+                override_index = 0
+            if level is not None:
+                levels[override_index] = level
+        try:
+            num_id_value = int(num_id)
+        except (TypeError, ValueError):
+            continue
+        for ilvl, level in levels.items():
+            level_text = level.find(qn("w:lvlText"))
+            num_format = level.find(qn("w:numFmt"))
+            descriptions[(num_id_value, ilvl)] = (
+                level_text.get(qn("w:val")) if level_text is not None else "",
+                num_format.get(qn("w:val")) if num_format is not None else "",
+            )
+    return descriptions
+
+
+def _role_from_automatic_numbering(label_pattern, number_format, text):
+    """Infer headings whose visible prefix exists only in numbering.xml.
+
+    Strong chapter/section and official Chinese patterns are accepted.  Plain
+    decimal lists remain body text unless their short text is heading-like;
+    this prevents numbered teaching steps from entering the navigation pane.
+    """
+
+    pattern = re.sub(r"\s+", "", label_pattern or "")
+    compact = re.sub(r"\s+", "", text or "")
+    if not pattern or not compact or not _looks_like_heading_text(text, 80):
+        return None
+    if re.search(r"第%\d+(?:章|部分|篇)", pattern):
+        return ParagraphRole.HEADING_1
+    if re.search(r"第%\d+节", pattern):
+        return ParagraphRole.HEADING_2
+    if re.match(r"^[（(]%\d+[）)]", pattern):
+        return ParagraphRole.HEADING_2 if number_format != "decimal" else ParagraphRole.HEADING_4
+    if re.match(r"^%\d+[、．.]", pattern):
+        if number_format in (
+            "chineseCounting",
+            "chineseCountingThousand",
+            "chineseLegalSimplified",
+            "ideographTraditional",
+        ):
+            return ParagraphRole.HEADING_1
+        # A short decimal automatic-list item can be a third-level heading;
+        # complete instructions containing a colon/comma remain body text.
+        if len(compact) <= 30 and not re.search(r"[：:，,、]", compact):
+            return ParagraphRole.HEADING_3
+    return None
+
+
+def _automatic_numbering_roles(document):
+    style_numbering = _style_numbering_info(document)
+    descriptions = _numbering_level_descriptions(document)
+    result = {}
+    for index, paragraph in enumerate(document.paragraphs):
+        text = paragraph_visible_text(paragraph).strip()
+        if (
+            H1_RE.match(text)
+            or H2_RE.match(text)
+            or H3_RE.match(text)
+            or H4_RE.match(text)
+            or DECIMAL_HEADING_RE.match(text)
+            or SECTION_H1_RE.match(text)
+            or SECTION_H2_RE.match(text)
+        ):
+            # The number is already part of the editable text.  A list
+            # definition inherited from a source style would otherwise add a
+            # second, hidden source of numbering and distort the hierarchy.
+            continue
+        info = _effective_numbering_info(paragraph, style_numbering)
+        description = descriptions.get(info) if info is not None else None
+        if description is None:
+            continue
+        role = _role_from_automatic_numbering(
+            description[0], description[1], text
+        )
+        if role is not None:
+            result[index] = (role, description[0])
+    return result
+
+
+def _primary_title_candidate(document, visible_indices):
+    """Find a centered title after an attachment label/front-matter table."""
+
+    if not visible_indices:
+        return None
+    first_text = paragraph_visible_text(document.paragraphs[visible_indices[0]]).strip()
+    leading_attachment = bool(ATTACHMENT_RE.match(first_text))
+    for rank, index in enumerate(visible_indices[:6]):
+        paragraph = document.paragraphs[index]
+        text = paragraph_visible_text(paragraph).strip()
+        compact = re.sub(r"\s+", "", text)
+        if not compact or ATTACHMENT_RE.match(text):
+            continue
+        if rank > 2 and not leading_attachment:
+            break
+        if (
+            _paragraph_is_centered(paragraph)
+            and 4 <= len(compact) <= 100
+            and not DATE_RE.match(text)
+            and not (H1_RE.match(text) or H2_RE.match(text) or H3_RE.match(text) or H4_RE.match(text))
+        ):
+            return index
+    return None
+
+
 def analyze_document(path, inspection=None):
     path = Path(path).resolve()
     document = Document(str(path))
@@ -260,6 +467,8 @@ def analyze_document(path, inspection=None):
     markdown_document_title = bool(first_markdown and len(first_markdown.group(1)) == 1)
     last_nonempty = visible_indices[-1] if visible_indices else -1
     result = DocumentAnalysis(path, doc_type, type_confidence)
+    primary_title_index = _primary_title_candidate(document, visible_indices)
+    automatic_numbering_roles = _automatic_numbering_roles(document)
     visible_texts = [
         paragraph_visible_text(document.paragraphs[index]).strip()
         for index in visible_indices
@@ -304,12 +513,16 @@ def analyze_document(path, inspection=None):
         )
         markdown_heading = MARKDOWN_HEADING_RE.match(text)
 
+        automatic_numbering = automatic_numbering_roles.get(index)
+
         if index in date_indices:
             role, confidence = ParagraphRole.DATE, 0.96
         elif index + 1 in date_indices and index >= max(0, last_nonempty - 7) and len(text) <= 60:
             role, confidence = ParagraphRole.SIGNATURE, 0.86
         elif ATTACHMENT_RE.match(text):
             role, confidence = ParagraphRole.ATTACHMENT, 0.96
+        elif index == primary_title_index:
+            role, confidence = ParagraphRole.TITLE, 0.96
         elif markdown_heading is not None:
             markdown_level = len(markdown_heading.group(1))
             if rank == 0 and markdown_level == 1:
@@ -324,6 +537,8 @@ def analyze_document(path, inspection=None):
                     ParagraphRole.HEADING_4,
                 )[heading_level - 1]
                 confidence = 0.97
+        elif automatic_numbering is not None:
+            role, confidence = automatic_numbering[0], 0.96
         elif existing_outline_role is not None and not rejected_existing_outline:
             # A real Word/WPS outline level is stronger evidence than the
             # paragraph's visible numbering.  This also prevents a level-two
@@ -376,6 +591,19 @@ def analyze_document(path, inspection=None):
                 role, confidence = ParagraphRole.BODY, 0.86
 
         result.paragraphs.append(ParagraphAnalysis(index, role, confidence, text, protected, reasons))
+        if automatic_numbering is not None and role == automatic_numbering[0]:
+            result.findings.append(
+                Finding(
+                    Severity.INFO,
+                    "automatic_numbering_role_inferred",
+                    "已根据 Word/WPS 自动编号格式“%s”识别为%s；保留原自动编号，不把手工编号强制改成自动编号"
+                    % (automatic_numbering[1], role.value),
+                    index,
+                    short_excerpt(text),
+                    applied=True,
+                    confidence=confidence,
+                )
+            )
         if rejected_existing_outline:
             result.findings.append(
                 Finding(

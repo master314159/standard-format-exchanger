@@ -59,6 +59,15 @@ TECHNICAL_TOKEN_RE = re.compile(
     r"|[A-Za-z0-9_./\\:?=&,%+-]{32,}",
     re.IGNORECASE,
 )
+MANUAL_HEADING_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"[一二三四五六七八九十百]+[、．.]|"
+    r"[（(][一二三四五六七八九十百0-9]+[）)]|"
+    r"\d{1,3}(?:[.．、]|\s+)|"
+    r"\d{1,3}(?:\.\d{1,3}){1,3}(?:[.．、]|\s+|(?=[^\d.]))|"
+    r"第[一二三四五六七八九十百零〇0-9]+(?:章|节|部分|篇)"
+    r")\s*"
+)
 
 
 def _set_rfonts(rpr, family, fallback):
@@ -365,6 +374,15 @@ def _materialize_style_numbering(paragraph, numbering_info):
     return True
 
 
+def _remove_direct_numbering(paragraph):
+    ppr = paragraph._p.find(qn("w:pPr"))
+    num_pr = ppr.find(qn("w:numPr")) if ppr is not None else None
+    if num_pr is None:
+        return False
+    ppr.remove(num_pr)
+    return True
+
+
 def _effective_num_id(paragraph_element, style_numbering):
     ppr = paragraph_element.find(qn("w:pPr"))
     direct = _num_id_from_ppr(ppr)
@@ -620,6 +638,39 @@ def _configure_paragraph_format(paragraph, rule, role=None):
     _set_character_indents(paragraph, rule.first_line_chars, rule.left_indent_chars, rule.right_indent_chars)
 
 
+def _configure_style_indents(style, rule):
+    """Write canonical indents to the style itself for one-click manual use."""
+
+    ppr = style._element.get_or_add_pPr()
+    for tag in ("w:numPr", "w:tabs"):
+        node = ppr.find(qn(tag))
+        if node is not None:
+            ppr.remove(node)
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.append(ind)
+    for attribute in (
+        "firstLine",
+        "hanging",
+        "firstLineChars",
+        "hangingChars",
+        "left",
+        "start",
+        "right",
+        "end",
+        "leftChars",
+        "rightChars",
+    ):
+        ind.attrib.pop(qn("w:" + attribute), None)
+    if rule.first_line_chars:
+        ind.set(qn("w:firstLineChars"), str(int(round(rule.first_line_chars * 100))))
+    if rule.left_indent_chars:
+        ind.set(qn("w:leftChars"), str(int(round(rule.left_indent_chars * 100))))
+    if rule.right_indent_chars:
+        ind.set(qn("w:rightChars"), str(int(round(rule.right_indent_chars * 100))))
+
+
 def _contains_long_technical_token(text):
     tokens = [match.group(0) for match in TECHNICAL_TOKEN_RE.finditer(text or "")]
     return any(len(token) >= 32 for token in tokens) or (
@@ -700,7 +751,30 @@ def _ensure_styles(document, profile, font_plan):
             ParagraphRole.DATE,
         }
         style.paragraph_format.widow_control = True
+        _configure_style_indents(style, rule)
         _set_outline_level(style._element.get_or_add_pPr(), OUTLINE_LEVELS.get(role))
+        try:
+            style.quick_style = role in OUTLINE_LEVELS
+            style.hidden = False
+            style.unhide_when_used = True
+        except AttributeError:
+            pass
+    body_style = resolved_styles.get(ParagraphRole.BODY)
+    if body_style is not None:
+        for role in (
+            ParagraphRole.TITLE,
+            ParagraphRole.SUBTITLE,
+            ParagraphRole.HEADING_1,
+            ParagraphRole.HEADING_2,
+            ParagraphRole.HEADING_3,
+            ParagraphRole.HEADING_4,
+        ):
+            style = resolved_styles.get(role)
+            if style is not None:
+                try:
+                    style.next_paragraph_style = body_style
+                except (AttributeError, ValueError):
+                    pass
     return resolved_styles
 
 
@@ -872,6 +946,51 @@ def _table_text_should_center(text):
     if len(compact) <= 12 and not re.search(r"[。；;！？!?]", compact):
         return True
     return False
+
+
+def _cell_has_explicit_visual_header(cell):
+    tc_pr = cell._tc.tcPr
+    shading = tc_pr.find(qn("w:shd"))
+    if shading is not None:
+        fill = str(shading.get(qn("w:fill")) or "").upper()
+        if fill not in ("", "AUTO", "FFFFFF"):
+            return True
+    text_runs = [run for paragraph in cell.paragraphs for run in _visible_runs(paragraph) if run.text.strip()]
+    return bool(text_runs) and all(bool(run.bold) for run in text_runs)
+
+
+def _table_has_header_row(table):
+    """Distinguish a data header from an alternating-label form table."""
+
+    if not table.rows:
+        return False
+    first_row = table.rows[0]
+    marker = first_row._tr.get_or_add_trPr().find(qn("w:tblHeader"))
+    if marker is not None and marker.get(qn("w:val"), "true") not in ("0", "false", "off"):
+        return True
+    unique_cells = []
+    seen = set()
+    for cell in first_row.cells:
+        if cell._tc in seen:
+            continue
+        seen.add(cell._tc)
+        unique_cells.append(cell)
+    nonempty = [cell for cell in unique_cells if "".join(cell.text.split())]
+    if not nonempty:
+        return False
+    filled_ratio = len(nonempty) / float(max(1, len(unique_cells)))
+    explicit = sum(_cell_has_explicit_visual_header(cell) for cell in nonempty)
+    if filled_ratio >= 0.75 and explicit >= max(1, (len(nonempty) + 1) // 2):
+        return True
+    # A conventional data table normally fills nearly every first-row cell.
+    # The screenshot case fills only alternating label cells, so it is a form
+    # grid and must not have an invented header row.
+    return (
+        len(table.rows) >= 2
+        and len(nonempty) >= 2
+        and filled_ratio >= 0.75
+        and all(len("".join(cell.text.split())) <= 24 for cell in nonempty)
+    )
 
 
 def _mark_repeat_header(row):
@@ -1156,12 +1275,11 @@ def _format_table_paragraph(
     paragraph.paragraph_format.line_spacing = Pt(line_spacing_pt)
     _set_character_indents(paragraph, 0, 0, 0)
     for run in _visible_runs(paragraph):
-        preserved_bold = run.bold
-        preserved_italic = run.italic
         preserved_underline = run.underline
-        _set_font(run, entry.family, entry.fallback, size_pt, bool(bold or preserved_bold))
-        run.italic = preserved_italic
-        run.underline = preserved_underline
+        is_hyperlink = run._r.getparent() is not None and run._r.getparent().tag == qn("w:hyperlink")
+        _set_font(run, entry.family, entry.fallback, size_pt, bool(bold))
+        run.italic = False
+        run.underline = preserved_underline if is_hyperlink else False
     _apply_glyph_fallback(
         paragraph,
         entry,
@@ -1221,6 +1339,7 @@ def format_tables(document, profile, font_plan, findings):
             ),
         )
         fit = _table_fit_metrics(table, usable_width_twips)
+        has_header_row = _table_has_header_row(table)
         compact_level = 2 if fit["ultra_wide"] else 1 if fit["wide"] else 0
         released_constraints = _make_table_inline_and_wrappable(table)
         table_width, column_widths = _table_column_geometry(
@@ -1248,7 +1367,7 @@ def format_tables(document, profile, font_plan, findings):
             if fit["ultra_wide"]
             else rules.line_spacing_pt
         )
-        if rules.repeat_header and table.rows:
+        if rules.repeat_header and has_header_row and table.rows:
             _mark_repeat_header(table.rows[0])
         relaxed_heights = _relax_exact_row_heights(table)
         for row in table.rows:
@@ -1265,7 +1384,7 @@ def format_tables(document, profile, font_plan, findings):
                     continue
                 seen_cells.add(cell_key)
                 cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-                is_header = row_index == 1
+                is_header = has_header_row and row_index == 1
                 entry = header_entry if is_header else body_entry
                 fallback_entry = header_fallback if is_header else body_fallback
                 size_pt = header_size if is_header else body_size
@@ -1303,6 +1422,15 @@ def format_tables(document, profile, font_plan, findings):
                 applied=True,
             )
         )
+        if not has_header_row:
+            findings.append(
+                Finding(
+                    Severity.INFO,
+                    "table_form_grid_detected",
+                    "%s 首行不是完整数据表头，已按表单型表格统一处理全部单元格，未擅自把第一行改成黑体表头" % label,
+                    applied=True,
+                )
+            )
         if fit["overflow"]:
             findings.append(
                 Finding(
@@ -1400,7 +1528,21 @@ def format_document(source_path, output_path, analysis, profile, font_plan, insp
             continue
         original_rpr = _capture_run_properties(paragraph)
         inherited_numbering = _effective_num_info(paragraph._p, original_style_numbering)
-        if _materialize_style_numbering(paragraph, inherited_numbering):
+        manual_heading_prefix = bool(MANUAL_HEADING_PREFIX_RE.match(visible_text.strip()))
+        if inherited_numbering is not None and manual_heading_prefix:
+            _remove_direct_numbering(paragraph)
+            findings.append(
+                Finding(
+                    Severity.INFO,
+                    "manual_numbering_preserved",
+                    "段落已含手工输入的标题序号，已保持为手工编号并隔离旧样式的自动编号，避免重复或部分段落突然自动编号",
+                    index,
+                    short_excerpt(visible_text),
+                    applied=True,
+                    confidence=item.confidence,
+                )
+            )
+        elif _materialize_style_numbering(paragraph, inherited_numbering):
             findings.append(
                 Finding(
                     Severity.INFO,

@@ -94,6 +94,11 @@
     }
   };
   var OUTLINE_LEVELS = { heading_1: 0, heading_2: 1, heading_3: 2, heading_4: 3 };
+  var ROLE_STYLE_IDS = {
+    title: "GWFTitle", subtitle: "GWFSubtitle", recipient: "GWFRecipient", body: "GWFBody",
+    heading_1: "Heading1", heading_2: "Heading2", heading_3: "Heading3", heading_4: "Heading4",
+    attachment: "GWFAttachment", signature: "GWFSignature", date: "GWFDate", other: "GWFOther"
+  };
 
   function cloneProfile(profile) {
     return JSON.parse(JSON.stringify(profile));
@@ -271,6 +276,95 @@
     var numId = numPr && directChild(numPr, "numId");
     var value = numId && getW(numId, "val");
     return value && Number(value) > 0 ? String(Number(value)) : "";
+  }
+
+  function numberInfoFromPPr(pPr) {
+    if (!pPr) return null;
+    var numPr = directChild(pPr, "numPr");
+    var numId = numPr && directChild(numPr, "numId");
+    var value = numId && getW(numId, "val");
+    if (!value || Number(value) <= 0) return null;
+    var ilvl = numPr && directChild(numPr, "ilvl");
+    return { numId: String(Number(value)), ilvl: Math.max(0, Number(ilvl && getW(ilvl, "val")) || 0) };
+  }
+
+  function styleNumberingInfoMap(stylesXml) {
+    var raw = {}, resolved = {};
+    if (!stylesXml) return resolved;
+    var styles = stylesXml.getElementsByTagNameNS(W, "style");
+    for (var index = 0; index < styles.length; index += 1) {
+      var style = styles[index], basedOn = directChild(style, "basedOn");
+      raw[getW(style, "styleId")] = {
+        direct: numberInfoFromPPr(directChild(style, "pPr")),
+        parent: basedOn ? getW(basedOn, "val") : ""
+      };
+    }
+    function resolve(styleId, seen) {
+      if (!styleId) return null;
+      if (Object.prototype.hasOwnProperty.call(resolved, styleId)) return resolved[styleId];
+      seen = seen || {};
+      if (seen[styleId]) return null;
+      seen[styleId] = true;
+      var item = raw[styleId] || {};
+      var value = item.direct || resolve(item.parent, seen);
+      resolved[styleId] = value || null;
+      return value || null;
+    }
+    Object.keys(raw).forEach(function (styleId) { resolve(styleId, {}); });
+    return resolved;
+  }
+
+  function effectiveNumberInfo(paragraph, styleNumbers) {
+    var pPr = directChild(paragraph, "pPr");
+    var direct = numberInfoFromPPr(pPr);
+    if (direct) return direct;
+    var style = pPr && directChild(pPr, "pStyle");
+    return style ? (styleNumbers[getW(style, "val")] || null) : null;
+  }
+
+  function manualHeadingPrefix(text) {
+    return /^(?:[一二三四五六七八九十百]+[、．.]|[（(][一二三四五六七八九十百0-9]+[）)]|\d{1,3}(?:[.．、]|\s+)|\d{1,3}(?:\.\d{1,3}){1,3}(?:[.．、]|\s+|(?=[^\d.]))|第[一二三四五六七八九十百零〇0-9]+(?:章|节|部分|篇))\s*/.test(String(text || "").trim());
+  }
+
+  function automaticNumberingRoleMap(numberingXml, stylesXml, paragraphs) {
+    var result = new Map();
+    if (!numberingXml) return result;
+    var root = numberingXml.documentElement, abstractById = {}, descriptions = {};
+    directChildren(root, "abstractNum").forEach(function (node) { abstractById[getW(node, "abstractNumId")] = node; });
+    directChildren(root, "num").forEach(function (num) {
+      var ref = directChild(num, "abstractNumId"), abstract = ref && abstractById[getW(ref, "val")];
+      if (!abstract) return;
+      var levels = {};
+      directChildren(abstract, "lvl").forEach(function (level) { levels[Number(getW(level, "ilvl")) || 0] = level; });
+      directChildren(num, "lvlOverride").forEach(function (override) {
+        var level = directChild(override, "lvl");
+        if (level) levels[Number(getW(override, "ilvl")) || 0] = level;
+      });
+      Object.keys(levels).forEach(function (levelIndex) {
+        var level = levels[levelIndex], levelText = directChild(level, "lvlText"), numFmt = directChild(level, "numFmt");
+        descriptions[getW(num, "numId") + ":" + levelIndex] = {
+          pattern: levelText ? getW(levelText, "val") : "",
+          format: numFmt ? getW(numFmt, "val") : ""
+        };
+      });
+    });
+    var styleNumbers = styleNumberingInfoMap(stylesXml);
+    (paragraphs || []).forEach(function (item) {
+      var text = item.text.trim();
+      if (manualHeadingPrefix(text)) return;
+      var info = effectiveNumberInfo(item.element, styleNumbers);
+      var description = info && descriptions[info.numId + ":" + info.ilvl];
+      if (!description) return;
+      var compact = text.replace(/\s+/g, ""), pattern = description.pattern.replace(/\s+/g, ""), role = "";
+      if (!compact || compact.length > 80 || /[。！？；;]/.test(text)) return;
+      if (/第%\d+(?:章|部分|篇)/.test(pattern)) role = "heading_1";
+      else if (/第%\d+节/.test(pattern)) role = "heading_2";
+      else if (/^[（(]%\d+[）)]/.test(pattern)) role = description.format === "decimal" ? "heading_4" : "heading_2";
+      else if (/^%\d+[、．.]/.test(pattern) && /^(?:chineseCounting|chineseCountingThousand|chineseLegalSimplified|ideographTraditional)$/.test(description.format)) role = "heading_1";
+      else if (/^%\d+[、．.]/.test(pattern) && compact.length <= 30 && !/[：:，,、]/.test(compact)) role = "heading_3";
+      if (role) result.set(item.element, { role: role, pattern: description.pattern, confidence: 0.96 });
+    });
+    return result;
   }
 
   function styleNumberingMap(stylesXml) {
@@ -552,6 +646,24 @@
     return "";
   }
 
+  function paragraphCentered(paragraph) {
+    var pPr = paragraph && directChild(paragraph, "pPr");
+    var jc = pPr && directChild(pPr, "jc");
+    return !!(jc && getW(jc, "val") === "center");
+  }
+
+  function primaryTitleElement(nonEmpty) {
+    if (!nonEmpty || !nonEmpty.length) return null;
+    var leadingAttachment = /^附件(?:\s*\d+)?\s*[:：]?/.test(nonEmpty[0].text.trim());
+    for (var index = 0; index < Math.min(6, nonEmpty.length); index += 1) {
+      var item = nonEmpty[index], value = item.text.trim(), compact = value.replace(/\s+/g, "");
+      if (!compact || /^附件(?:\s*\d+)?\s*[:：]?/.test(value)) continue;
+      if (index > 2 && !leadingAttachment) break;
+      if (paragraphCentered(item.element) && compact.length >= 4 && compact.length <= 100 && !manualHeadingPrefix(value)) return item.element;
+    }
+    return null;
+  }
+
   function detectRole(text, index, total, paragraph, context) {
     var value = text.trim();
     function headingText(maxLength) { return value.replace(/\s+/g, "").length <= maxLength && !/[。！？；;]/.test(value); }
@@ -565,6 +677,10 @@
       var pieces = compact.split(/[：:]/, 2);
       return pieces.length > 1 && compact.length >= 30 && /(?:需|应|必须|包括|用于|说明|要求|例如|如|等)/.test(pieces[1]);
     }
+    if (/^附件(?:\s*\d+)?\s*[:：]?/.test(value)) return { role: "attachment", confidence: 0.98 };
+    if (context && context.titleElement === paragraph) return { role: "title", confidence: 0.96 };
+    var automaticRole = context && context.automaticRoles && context.automaticRoles.get(paragraph);
+    if (automaticRole) return { role: automaticRole.role, confidence: automaticRole.confidence, automaticPattern: automaticRole.pattern };
     var existingRole = existingOutlineRole(paragraph);
     var rejectedExistingOutline = !!(existingRole && (value.replace(/\s+/g, "").length > 100 || explanatoryBody()));
     if (existingRole && !rejectedExistingOutline) return { role: existingRole, confidence: 0.97 };
@@ -582,7 +698,6 @@
     if (/^[（(]\d+[）)]/.test(value) && headingText(60)) return { role: "heading_4", confidence: 0.96 };
     if (/^(?:前言|引言|概述|概况|结语|结论|资料来源|参考资料|附录)$/.test(value)) return { role: "heading_1", confidence: 0.9 };
     if (index === 0 && value.length >= 4 && value.length <= 80) return { role: "title", confidence: 0.9 };
-    if (/^附件\s*[:：]/.test(value)) return { role: "attachment", confidence: 0.98 };
     if (/^(?:\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}日?|[〇○零一二三四五六七八九十]{4}年)/.test(value)) return { role: "date", confidence: 0.95 };
     if (index < 8 && value.length <= 45 && /[:：]$/.test(value)) return { role: "recipient", confidence: 0.9 };
     if (
@@ -832,6 +947,86 @@
     pPr.appendChild(ind);
   }
 
+  function findParagraphStyle(stylesXml, styleId) {
+    if (!stylesXml) return null;
+    var styles = stylesXml.getElementsByTagNameNS(W, "style");
+    for (var index = 0; index < styles.length; index += 1) {
+      if (getW(styles[index], "type") === "paragraph" && getW(styles[index], "styleId") === styleId) return styles[index];
+    }
+    return null;
+  }
+
+  function ensureDocumentStyles(stylesXml, activeProfile, fonts) {
+    var resolved = {};
+    if (!stylesXml) return resolved;
+    var root = stylesXml.documentElement;
+    Object.keys(ROLE_STYLE_IDS).forEach(function (role) {
+      var rule = activeProfile[role] || activeProfile.other;
+      if (!rule) return;
+      var styleId = ROLE_STYLE_IDS[role], style = findParagraphStyle(stylesXml, styleId), created = false;
+      if (!style) {
+        style = createW(stylesXml, "style");
+        setW(style, "type", "paragraph"); setW(style, "styleId", styleId);
+        root.appendChild(style); created = true;
+      }
+      resolved[role] = styleId;
+      var name = directChild(style, "name");
+      if (!name) { name = createW(stylesXml, "name"); style.insertBefore(name, style.firstChild); }
+      if (created) setW(name, "val", Object.prototype.hasOwnProperty.call(OUTLINE_LEVELS, role) ? "标题 " + (OUTLINE_LEVELS[role] + 1) : "GWF " + role);
+      var basedOn = ensureDirect(style, "basedOn"); setW(basedOn, "val", "Normal");
+      var pPr = ensureDirect(style, "pPr");
+      ["numPr", "tabs", "jc", "spacing", "ind", "outlineLvl"].forEach(function (tag) { removeDirect(pPr, tag); });
+      var jc = createW(stylesXml, "jc"); setW(jc, "val", rule.align); pPr.appendChild(jc);
+      var spacing = createW(stylesXml, "spacing");
+      setW(spacing, "before", "0"); setW(spacing, "after", "0"); setW(spacing, "line", Math.round(Number(rule.line || 30) * 20)); setW(spacing, "lineRule", "exact"); pPr.appendChild(spacing);
+      var indent = createW(stylesXml, "ind");
+      if (rule.first) setW(indent, "firstLineChars", Math.round(Number(rule.first) * 100));
+      if (rule.left) setW(indent, "leftChars", Math.round(Number(rule.left) * 100));
+      if (rule.right) setW(indent, "rightChars", Math.round(Number(rule.right) * 100));
+      pPr.appendChild(indent);
+      var outline = createW(stylesXml, "outlineLvl"); setW(outline, "val", Object.prototype.hasOwnProperty.call(OUTLINE_LEVELS, role) ? OUTLINE_LEVELS[role] : 9); pPr.appendChild(outline);
+      var rPr = ensureDirect(style, "rPr");
+      ["rFonts", "sz", "szCs", "color", "b", "bCs"].forEach(function (tag) { removeDirect(rPr, tag); });
+      var font = fonts[rule.familyRole] || fonts.body || fonts.fallback, family = fontName(font);
+      var rFonts = createW(stylesXml, "rFonts"); ["ascii", "hAnsi", "eastAsia", "cs"].forEach(function (key) { setW(rFonts, key, family); }); rPr.appendChild(rFonts);
+      ["sz", "szCs"].forEach(function (tag) { var size = createW(stylesXml, tag); setW(size, "val", Math.round(Number(rule.size) * 2)); rPr.appendChild(size); });
+      var color = createW(stylesXml, "color"); setW(color, "val", "000000"); rPr.appendChild(color);
+      ["b", "bCs"].forEach(function (tag) { var bold = createW(stylesXml, tag); setW(bold, "val", rule.bold ? "true" : "false"); rPr.appendChild(bold); });
+      ["semiHidden", "hidden", "locked"].forEach(function (tag) { removeDirect(style, tag); });
+      if (Object.prototype.hasOwnProperty.call(OUTLINE_LEVELS, role)) {
+        ensureDirect(style, "qFormat"); ensureDirect(style, "unhideWhenUsed");
+      }
+    });
+    ["title", "subtitle", "heading_1", "heading_2", "heading_3", "heading_4"].forEach(function (role) {
+      var style = findParagraphStyle(stylesXml, resolved[role]);
+      if (!style || !resolved.body) return;
+      var next = ensureDirect(style, "next"); setW(next, "val", resolved.body);
+    });
+    return resolved;
+  }
+
+  function setParagraphStyle(paragraph, styleId) {
+    if (!styleId) return;
+    var pPr = ensureDirect(paragraph, "pPr", true);
+    removeDirect(pPr, "pStyle");
+    var style = createW(paragraph.ownerDocument, "pStyle"); setW(style, "val", styleId);
+    pPr.insertBefore(style, pPr.firstChild);
+  }
+
+  function preserveSourceNumberingMode(paragraph, text, sourceInfo, findings, location) {
+    if (!sourceInfo) return;
+    var pPr = ensureDirect(paragraph, "pPr", true), directInfo = numberInfoFromPPr(pPr);
+    if (manualHeadingPrefix(text)) {
+      removeDirect(pPr, "numPr");
+      findings.push(finding("info", "manual_numbering_preserved", "段落已含手工输入的标题序号，已保持为手工编号并隔离旧样式的自动编号，避免重复或部分段落突然自动编号", location, text, true));
+      return;
+    }
+    if (directInfo) return;
+    var numPr = createW(paragraph.ownerDocument, "numPr"), ilvl = createW(paragraph.ownerDocument, "ilvl"), numId = createW(paragraph.ownerDocument, "numId");
+    setW(ilvl, "val", sourceInfo.ilvl); setW(numId, "val", sourceInfo.numId); numPr.appendChild(ilvl); numPr.appendChild(numId); pPr.insertBefore(numPr, pPr.firstChild);
+    findings.push(finding("info", "style_numbering_materialized", "原段落的自动编号来自旧样式；已将编号直接保存在段落中，避免应用新格式后编号丢失", location, text, true));
+  }
+
   function setParagraphBoolean(paragraph, localName, enabled) {
     var pPr = ensureDirect(paragraph, "pPr", true);
     removeDirect(pPr, localName);
@@ -864,11 +1059,12 @@
     pPr.appendChild(outline);
   }
 
-  function formatParagraph(paragraph, role, rule, fonts, findings, location) {
+  function formatParagraph(paragraph, role, rule, fonts, findings, location, styleId) {
     var technicalLeft = (role === "body" || role === "other") && rule.align === "both" && containsLongTechnicalToken(visibleText(paragraph));
     setParagraphFormat(paragraph, rule, technicalLeft ? "left" : null);
     setPaginationControls(paragraph, role);
     setOutlineLevel(paragraph, role);
+    setParagraphStyle(paragraph, styleId);
     formatRuns(paragraph, fonts[rule.familyRole], fonts.fallback, rule.size, rule.bold, findings, location);
     if (technicalLeft) {
       findings.push(finding("warning", "technical_token_left_aligned", "段落含长网址、邮箱、文件路径或连续英文编号，为避免两端对齐造成异常拉伸，已改为左对齐", location, visibleText(paragraph), true));
@@ -912,6 +1108,31 @@
   function shortCell(text) {
     var compact = text.replace(/\s+/g, "");
     return /^[+\-]?[0-9０-９][0-9０-９.,，％%/：:年月日时分秒—-]*$/.test(compact) || (compact.length > 0 && compact.length <= 12 && !/[。；;！？!?]/.test(compact));
+  }
+
+  function tableHasHeaderRow(table, rows) {
+    if (!rows.length) return false;
+    var first = rows[0], trPr = directChild(first, "trPr"), marker = trPr && directChild(trPr, "tblHeader");
+    if (marker && !/^(?:0|false|off)$/i.test(getW(marker, "val") || "true")) return true;
+    var cells = rowCells(first), nonempty = cells.filter(function (cell) { return visibleText(cell).replace(/\s+/g, ""); });
+    if (!nonempty.length) return false;
+    var filledRatio = nonempty.length / Math.max(1, cells.length), explicit = 0;
+    nonempty.forEach(function (cell) {
+      var tcPr = directChild(cell, "tcPr"), shading = tcPr && directChild(tcPr, "shd"), fill = shading ? String(getW(shading, "fill") || "").toUpperCase() : "";
+      var runs = Array.prototype.slice.call(cell.getElementsByTagNameNS(W, "r")).filter(function (run) { return visibleText(run).trim(); });
+      if ((fill && fill !== "AUTO" && fill !== "FFFFFF") || (runs.length && runs.every(explicitRunBold))) explicit += 1;
+    });
+    if (filledRatio >= 0.75 && explicit >= Math.max(1, Math.ceil(nonempty.length / 2))) return true;
+    return rows.length >= 2 && nonempty.length >= 2 && filledRatio >= 0.75 && nonempty.every(function (cell) { return visibleText(cell).replace(/\s+/g, "").length <= 24; });
+  }
+
+  function clearTableRunEmphasis(paragraph) {
+    var runs = paragraph.getElementsByTagNameNS(W, "r");
+    for (var index = 0; index < runs.length; index += 1) {
+      var rPr = ensureDirect(runs[index], "rPr", true);
+      ["i", "iCs"].forEach(function (tag) { removeDirect(rPr, tag); });
+      if (!hasAncestor(runs[index], "hyperlink", paragraph)) removeDirect(rPr, "u");
+    }
   }
 
   function markHeader(row) {
@@ -1120,6 +1341,7 @@
         return;
       }
       var compactLevel = fit.ultraWide ? 2 : fit.wide ? 1 : 0;
+      var hasHeader = tableHasHeaderRow(table, rows);
       var releasedConstraints = makeTableInlineAndWrappable(table);
       var geometry = setTableGeometry(table, rows, usableWidth, compactLevel);
       var maxChars = 0;
@@ -1130,7 +1352,7 @@
       // ultra-wide.  This avoids pulling the final data rows forward and
       // orphaning a following signature date on an otherwise blank page.
       var tableLineSpacing = fit.ultraWide ? Math.max(size + 3, Math.min(15, 12)) : 15;
-      if (rows.length) markHeader(rows[0]);
+      if (hasHeader && rows.length) markHeader(rows[0]);
       var exactHeights = table.getElementsByTagNameNS(W, "trHeight");
       for (var h = 0; h < exactHeights.length; h += 1) if (getW(exactHeights[h], "hRule") === "exact") setW(exactHeights[h], "hRule", "atLeast");
       rows.forEach(function (row, rowIndex) {
@@ -1139,7 +1361,7 @@
           var tcPr = ensureDirect(cell, "tcPr", true);
           removeDirect(tcPr, "vAlign");
           var valign = createW(cell.ownerDocument, "vAlign"); setW(valign, "val", "center"); tcPr.appendChild(valign);
-          var isHeader = rowIndex === 0;
+          var isHeader = hasHeader && rowIndex === 0;
           var bodyRole = activeProfile.body && activeProfile.body.familyRole || "body";
           var headerRole = activeProfile.heading_1 && activeProfile.heading_1.familyRole || "hei";
           var font = isHeader ? fonts[headerRole] : fonts[bodyRole];
@@ -1148,12 +1370,14 @@
           paragraphs.forEach(function (paragraph, paragraphIndex) {
             var rule = { align: align, first: 0, line: tableLineSpacing };
             setParagraphFormat(paragraph, rule, align, tableLineSpacing);
-            formatRuns(paragraph, font, fonts.fallback, size, isHeader ? !!activeProfile.heading_1.bold : null, findings,
+            formatRuns(paragraph, font, fonts.fallback, size, isHeader ? !!activeProfile.heading_1.bold : false, findings,
               label + " 第 " + (rowIndex + 1) + " 行第 " + (cellIndex + 1) + " 列第 " + (paragraphIndex + 1) + " 段");
+            clearTableRunEmphasis(paragraph);
           });
         });
       });
       findings.push(finding("info", "table_formatted", label + "（" + rows.length + " 行×" + cols + " 列）已按所在页面的实际版心宽度计算，水平居中并安全调整为 " + (geometry.width / 567).toFixed(1) + " 厘米宽；表内段落已清除首行、悬挂及左右缩进，同时规范字体、字号、对齐、段距和垂直居中；数据行已设置为不跨页拆分；合并、边框、底纹及内容保持不变" + (releasedConstraints ? "，并解除 " + releasedConstraints + " 处浮动/强制不换行设置" : ""), "文档", "", true));
+      if (!hasHeader) findings.push(finding("info", "table_form_grid_detected", label + " 首行不是完整数据表头，已按表单型表格统一处理全部单元格，未擅自把第一行改成黑体表头", "文档", "", true));
       if (fit.overflow) findings.push(finding("warning", "table_width_fitted", label + " 原始宽度约 " + (fit.originalWidth / 567).toFixed(1) + " 厘米，超过本节 " + (usableWidth / 567).toFixed(1) + " 厘米版心，现已完整压缩至版心内并允许单元格自动换行", "文档", "", true));
       if (fit.ultraWide) findings.push(finding("warning", "table_ultra_wide_compacted", label + " 属于超宽表格，已使用全部版心宽度、紧凑单元格边距和 " + size.toFixed(1) + " 磅最低可读字号；内容未删减", "文档", "", true));
       if (dense) findings.push(finding("warning", "table_dense", label + " 列数较多或含长文本，表内字号已安全降至 " + size.toFixed(1) + " 磅", "文档", "", true));
@@ -1433,6 +1657,7 @@
       try { stylesXml = parseXml(await stylesEntry.async("string")); }
       catch (_stylesError) { findings.push(finding("warning", "numbering_style_resolution_skipped", "样式定义无法安全解析；仅处理段落直接设置的自动编号", "文档")); }
     }
+    var originalStyleNumbering = styleNumberingInfoMap(stylesXml);
     var storyRoots = [documentXml];
     var storyNames = Object.keys(zip.files).filter(function (name) { return /^word\/(?:header|footer)\d+\.xml$/i.test(name); });
     for (var storyIndex = 0; storyIndex < storyNames.length; storyIndex += 1) {
@@ -1466,8 +1691,11 @@
     var shortArabic = visibleTexts.filter(function (value) { return /^\d+(?:[.．、]|\s+)/.test(value) && value.replace(/\s+/g, "").length <= 80 && !/[。！？；;]/.test(value); }).length;
     var roleContext = {
       arabicTop: hasDecimal || (!hasChinese && shortArabic >= 2),
-      visibleTexts: visibleTexts
+      visibleTexts: visibleTexts,
+      titleElement: primaryTitleElement(nonEmpty),
+      automaticRoles: automaticNumberingRoleMap(numberingXml, stylesXml, nonEmpty)
     };
+    var resolvedStyles = ensureDocumentStyles(stylesXml, activeProfile, fonts);
     var formattedParagraphs = [];
     var formattedParagraphRules = new Map();
     if (progress) progress(30, "正文排版");
@@ -1481,11 +1709,15 @@
       var normalized = normalizeSimpleParagraph(item.element, roleInfo.role);
       if (normalized) findings.push(finding("info", "text_normalized", "已执行有限文字规范化", location, normalized.newText, true));
       var paragraphRule = activeProfile[roleInfo.role] || activeProfile.other;
-      formatParagraph(item.element, roleInfo.role, paragraphRule, fonts, findings, location);
+      preserveSourceNumberingMode(item.element, item.text, effectiveNumberInfo(item.element, originalStyleNumbering), findings, location);
+      formatParagraph(item.element, roleInfo.role, paragraphRule, fonts, findings, location, resolvedStyles[roleInfo.role]);
       formattedParagraphs.push(item.element);
       formattedParagraphRules.set(item.element, paragraphRule);
       if (roleInfo.outlineDowngraded) {
         findings.push(finding("warning", "implausible_existing_outline_downgraded", "原段落带有标题/大纲样式，但内容更像完整说明文字；已按正文处理并从导航大纲移除", location, visibleText(item.element), true));
+      }
+      if (roleInfo.automaticPattern) {
+        findings.push(finding("info", "automatic_numbering_role_inferred", "已根据 Word/WPS 自动编号格式“" + roleInfo.automaticPattern + "”识别为" + roleInfo.role + "；保留原自动编号，不把手工编号强制改成自动编号", location, visibleText(item.element), true));
       }
       findings.push(finding("info", "paragraph_formatted", "已按 " + roleInfo.role + " 角色应用格式", location, visibleText(item.element), true));
       if (Object.prototype.hasOwnProperty.call(OUTLINE_LEVELS, roleInfo.role)) {
@@ -1497,6 +1729,7 @@
     formatTables(documentXml, fonts, findings, activeProfile, selectedProfile.page);
     zip.file("word/document.xml", serializeXml(documentXml));
     if (numberingXml) zip.file("word/numbering.xml", serializeXml(numberingXml));
+    if (stylesXml) zip.file("word/styles.xml", serializeXml(stylesXml));
     if (progress) progress(68, "嵌入字体");
     await embedFonts(zip, fonts, findings, activeProfile);
     if (progress) progress(82, "生成文件");
@@ -1512,7 +1745,7 @@
       findings: findings,
       outputBlob: outputBlob,
       outputName: fileStem(inspection.file.name) + "_已规范.docx",
-      profileName: selectedProfile.name + "（静态网页版 v1.3.8）"
+      profileName: selectedProfile.name + "（静态网页版 v1.3.9）"
     };
     result.templateName = template && template.name ? template.name : "";
     result.changedCount = findings.filter(function (item) { return item.applied; }).length;
@@ -1525,13 +1758,13 @@
   }
 
   global.GongwenEngine = {
-    version: "1.3.8",
+    version: "1.3.9",
     builtInProfiles: Object.keys(BUILTIN_PROFILES).map(function (key) { return { id: BUILTIN_PROFILES[key].id, name: BUILTIN_PROFILES[key].name }; }),
     inspect: inspect,
     inspectTemplate: inspectTemplate,
     process: process,
     reportHtml: reportHtml,
     limits: { sourceBytes: MAX_SOURCE, expandedBytes: MAX_EXPANDED, entries: MAX_ENTRIES },
-    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, normalizeAutomaticNumberingSpacing: normalizeAutomaticNumberingSpacing, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, visibleText: visibleText, containsLongTechnicalToken: containsLongTechnicalToken, setPaginationControls: setPaginationControls, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
+    _test: { detectRole: detectRole, detectDocumentType: detectDocumentType, normalizeSimpleParagraph: normalizeSimpleParagraph, normalizeAutomaticNumberingSpacing: normalizeAutomaticNumberingSpacing, automaticNumberingRoleMap: automaticNumberingRoleMap, ensureDocumentStyles: ensureDocumentStyles, primaryTitleElement: primaryTitleElement, tableHasHeaderRow: tableHasHeaderRow, segmentText: segmentText, obfuscateFont: obfuscateFont, fontName: fontName, loadFontBytes: loadFontBytes, existingOutlineRole: existingOutlineRole, visibleText: visibleText, containsLongTechnicalToken: containsLongTechnicalToken, setPaginationControls: setPaginationControls, sha256: sha256, sha256Fallback: sha256Fallback, fileToArrayBuffer: fileToArrayBuffer, explicitRunBold: explicitRunBold, templateRole: templateRole, templateParagraphRule: templateParagraphRule, exactTemplateFontRole: exactTemplateFontRole }
   };
 })(typeof window !== "undefined" ? window : globalThis);
