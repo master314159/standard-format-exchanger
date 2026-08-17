@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List
@@ -29,6 +30,8 @@ class StyleRule:
     left_indent_chars: float = 0.0
     right_indent_chars: float = 0.0
     line_spacing_pt: float = 28.95
+    line_spacing_mode: str = "exact"
+    line_spacing_multiple: float = 1.0
     space_before_pt: float = 0.0
     space_after_pt: float = 0.0
     bold: bool = False
@@ -48,6 +51,7 @@ class FontRule:
     editable_required: bool = False
     expected_charset: str = ""
     licensed: bool = False
+    licensed_role: str = ""
     fallback_role: str = ""
 
 
@@ -77,7 +81,7 @@ class TableRules:
     header_font_role: str = "hei"
     body_size_pt: float = 10.5
     header_size_pt: float = 10.5
-    minimum_size_pt: float = 9.0
+    minimum_size_pt: float = 8.0
     line_spacing_pt: float = 15.0
     header_bold: bool = False
     repeat_header: bool = True
@@ -169,6 +173,9 @@ def validate_profile_dict(data):
         fallback_role = font.get("fallback_role", "")
         if fallback_role and (not isinstance(fallback_role, str) or fallback_role not in data["fonts"]):
             raise ProfileValidationError("字体映射 %s 的备用角色无效" % font_key)
+        licensed_role = font.get("licensed_role", "")
+        if licensed_role and licensed_role not in ("title", "body", "hei", "kai", "page_number"):
+            raise ProfileValidationError("字体映射 %s 的授权字体来源角色无效" % font_key)
     valid_roles = set(role.value for role in ParagraphRole)
     for role, style in data["styles"].items():
         if role not in valid_roles:
@@ -176,6 +183,15 @@ def validate_profile_dict(data):
         if style.get("font_role") not in data["fonts"]:
             raise ProfileValidationError("角色 %s 引用了未知字体" % role)
         _require_number(style, "size_pt", 5, 72)
+        line_spacing_mode = style.get("line_spacing_mode", "exact")
+        if line_spacing_mode not in ("exact", "single", "one_and_half", "double", "multiple"):
+            raise ProfileValidationError("角色 %s 的行距类型无效" % role)
+        if line_spacing_mode == "exact" and "line_spacing_pt" in style:
+            _require_number(style, "line_spacing_pt", 5, 100)
+        else:
+            multiple = style.get("line_spacing_multiple", 1.0)
+            if not isinstance(multiple, (int, float)) or not 0.5 <= multiple <= 5:
+                raise ProfileValidationError("角色 %s 的倍数行距无效" % role)
         if style.get("alignment") not in ("left", "center", "right", "justify"):
             raise ProfileValidationError("角色 %s 的对齐方式无效" % role)
     table_rules = data.get("tables", {})
@@ -229,11 +245,168 @@ def load_profile(path):
         return profile_from_dict(json.load(handle))
 
 
-def load_builtin_profile():
+def _primary_builtin_profile_path():
     licensed_manifest = licensed_font_pack_root() / "licensed-fonts-manifest.json"
     if licensed_manifest.is_file():
-        return load_profile(asset_path("profiles", "gbt9704_2012_founder_gbk_v2.json"))
-    return load_profile(asset_path("profiles", "gbt9704_2012_body_v1.json"))
+        return asset_path("profiles", "gbt9704_2012_founder_gbk_v2.json")
+    return asset_path("profiles", "gbt9704_2012_body_v1.json")
+
+
+def load_network_college_profile():
+    """Build the default unit profile from the supplied format guide image."""
+
+    profile = deepcopy(load_profile(_primary_builtin_profile_path()))
+    profile.profile_id = "network_college_text_v1"
+    profile.profile_version = "1.0.0"
+    profile.name = "网络学院文本材料格式规范（默认）"
+    profile.readonly = True
+    profile.basis = "用户提供的《网络学院文本材料格式规范》：常规页边距、固定30磅行距、四级标题均首行缩进2字符"
+    profile.supported_document_types = [
+        "通知",
+        "请示",
+        "报告",
+        "函",
+        "纪要",
+        "通用材料",
+    ]
+    profile.page = PageSettings(
+        width_mm=210.0,
+        height_mm=297.0,
+        margin_top_mm=25.4,
+        margin_bottom_mm=25.4,
+        margin_left_mm=25.4,
+        margin_right_mm=25.4,
+        lines_per_page=23,
+        chars_per_line=28,
+        line_pitch_twips=600,
+    )
+
+    # The network-college guide explicitly requires 仿宋_GB2312, which is a
+    # different font file from the 方正仿宋_GBK used by the GB/T profile.  A
+    # private build contains the user-supplied GB2312 TTF in the supplemental
+    # template-font pack.  Reference that exact file instead of inheriting the
+    # GBK body role merely because this profile was cloned from the GB/T one.
+    body_font_role = "body"
+    licensed_root = licensed_font_pack_root()
+    main_manifest = licensed_root / "licensed-fonts-manifest.json"
+    template_manifest = licensed_root / "template-fonts" / "template-fonts-manifest.json"
+    if template_manifest.is_file():
+        try:
+            template_data = json.loads(template_manifest.read_text(encoding="utf-8-sig"))
+            candidates = [
+                item
+                for item in template_data.get("fonts", {}).values()
+                if str(item.get("display_family") or "").replace(" ", "").replace("_", "").casefold()
+                == "仿宋gb2312"
+            ]
+        except (OSError, ValueError, TypeError):
+            candidates = []
+        if len(candidates) == 1:
+            item = candidates[0]
+            filename = str(item.get("file", "")).strip()
+            if filename:
+                body_font_role = "network_body_gb2312"
+                profile.fonts[body_font_role] = FontRule(
+                    family="仿宋_GB2312",
+                    fallback="FangSong",
+                    asset="licensed/template-fonts/%s" % filename,
+                    embedded_family="",
+                    installed_candidates=[],
+                    standard_name="网络学院正文指定字体：仿宋_GB2312",
+                    axes={},
+                    embedding_mode="full",
+                    required=True,
+                    editable_required=bool(item.get("editable_embedding", False)),
+                    expected_charset="",
+                    licensed=False,
+                    licensed_role="",
+                    fallback_role="fallback_open" if "fallback_open" in profile.fonts else "",
+                )
+    elif main_manifest.is_file():
+        # A private font pack without the supplied GB2312 font must fail
+        # visibly.  Falling back to the GBK body font would create a document
+        # that looks plausible but violates the selected unit standard.
+        body_font_role = "network_body_gb2312"
+        profile.fonts[body_font_role] = FontRule(
+            family="仿宋_GB2312",
+            fallback="FangSong",
+            asset="licensed/template-fonts/fangsong_gb2312.ttf",
+            standard_name="网络学院正文指定字体：仿宋_GB2312",
+            embedding_mode="full",
+            required=True,
+            editable_required=True,
+            licensed=False,
+            fallback_role="fallback_open" if "fallback_open" in profile.fonts else "",
+        )
+
+    style_values = {
+        ParagraphRole.TITLE: ("title", 22.0, "center", 0.0, False),
+        ParagraphRole.SUBTITLE: ("kai", 16.0, "center", 0.0, False),
+        ParagraphRole.RECIPIENT: (body_font_role, 16.0, "left", 0.0, False),
+        ParagraphRole.BODY: (body_font_role, 16.0, "justify", 2.0, False),
+        ParagraphRole.HEADING_1: ("hei", 16.0, "left", 2.0, False),
+        ParagraphRole.HEADING_2: ("kai", 16.0, "left", 2.0, False),
+        ParagraphRole.HEADING_3: (body_font_role, 16.0, "left", 2.0, False),
+        ParagraphRole.HEADING_4: (body_font_role, 16.0, "left", 2.0, False),
+        ParagraphRole.ATTACHMENT: (body_font_role, 16.0, "left", 0.0, False),
+        ParagraphRole.SIGNATURE: (body_font_role, 16.0, "center", 0.0, False),
+        ParagraphRole.DATE: (body_font_role, 16.0, "center", 0.0, False),
+        ParagraphRole.OTHER: (body_font_role, 16.0, "left", 0.0, False),
+    }
+    for role, (font_role, size_pt, alignment, first_line_chars, bold) in style_values.items():
+        rule = profile.styles[role.value]
+        rule.font_role = font_role
+        rule.size_pt = size_pt
+        rule.alignment = alignment
+        rule.first_line_chars = first_line_chars
+        rule.left_indent_chars = 0.0
+        rule.right_indent_chars = 0.0
+        rule.line_spacing_mode = "exact"
+        rule.line_spacing_pt = 30.0
+        rule.line_spacing_multiple = 1.0
+        rule.space_before_pt = 0.0
+        rule.space_after_pt = 0.0
+        rule.bold = bold
+    profile.numbering = {
+        ParagraphRole.HEADING_1.value: "一、",
+        ParagraphRole.HEADING_2.value: "（一）",
+        ParagraphRole.HEADING_3.value: "1.",
+        ParagraphRole.HEADING_4.value: "（1）",
+    }
+    profile.tables.enabled = True
+    profile.tables.body_font_role = body_font_role
+    profile.tables.header_font_role = "hei"
+    profile.tables.body_size_pt = 10.5
+    profile.tables.header_size_pt = 10.5
+    profile.tables.minimum_size_pt = 8.0
+    profile.tables.line_spacing_pt = 15.0
+    profile.tables.header_bold = False
+    profile.tables.repeat_header = True
+    profile.tables.preserve_single_cell = True
+    if body_font_role != "body":
+        # Do not embed the inherited GBK body font into network-college
+        # outputs when no paragraph or table uses it.  This avoids confusing
+        # users who inspect the document font list and also reduces file size.
+        profile.fonts.pop("body", None)
+    return profile
+
+
+def load_builtin_profiles():
+    paths = (
+        _primary_builtin_profile_path(),
+        asset_path("profiles", "academic_document_v1.json"),
+        asset_path("profiles", "legal_document_v1.json"),
+    )
+    return [load_network_college_profile()] + [load_profile(path) for path in paths]
+
+
+def load_builtin_profile(profile_id=None):
+    profiles = load_builtin_profiles()
+    if profile_id:
+        for profile in profiles:
+            if profile.profile_id == profile_id:
+                return profile
+    return profiles[0]
 
 
 def load_founder_profile():

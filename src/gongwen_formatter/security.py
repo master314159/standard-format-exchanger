@@ -69,8 +69,12 @@ def _relationship_features(root):
     for rel in root:
         if rel.get("TargetMode") == "External":
             external += 1
-        rel_type = rel.get("Type", "").lower()
-        if "oleobject" in rel_type or "package" in rel_type:
+        rel_type = rel.get("Type", "").rstrip("/").rsplit("/", 1)[-1].lower()
+        # Match the relationship kind, not the namespace text.  Every OPC
+        # relationship URI contains "...openxmlformats.org/package/...", so a
+        # substring check falsely reported ordinary DOCX metadata as an
+        # embedded object.
+        if rel_type in ("oleobject", "package"):
             embedded += 1
     return external, embedded
 
@@ -168,4 +172,3 @@ def validate_generated_docx(path):
     except Exception as exc:
         raise DocumentSecurityError("generated_docx_invalid", "生成文件无法重新打开：%s" % exc)
     return inspection
-

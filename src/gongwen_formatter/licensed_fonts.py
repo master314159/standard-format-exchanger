@@ -217,6 +217,46 @@ def validate_manifest_font(asset_path, role, editable_required=True, expected_ch
     return metadata, manifest, sha256_path(manifest_path)
 
 
+def validate_template_manifest_font(asset_path, editable_required=True, expected_charset=""):
+    """Validate a supplemental exact-match font against its private manifest."""
+
+    asset_path = Path(asset_path).resolve()
+    manifest_path = asset_path.parent / "template-fonts-manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise LicensedFontError("样稿字体清单无法读取：%s" % exc)
+    if manifest.get("schema_version") != 1 or not manifest.get("private_use_only"):
+        raise LicensedFontError("样稿字体清单类型或版本无效")
+    matches = [
+        entry
+        for entry in manifest.get("fonts", {}).values()
+        if entry.get("file") == asset_path.name
+    ]
+    if len(matches) != 1:
+        raise LicensedFontError("样稿字体清单中的文件映射不唯一：%s" % asset_path.name)
+    entry = matches[0]
+    if editable_required and not entry.get("editable_embedding"):
+        raise LicensedFontError("样稿字体不允许可编辑嵌入：%s" % asset_path.name)
+    metadata = inspect_font_metadata(
+        asset_path,
+        expected_charset=expected_charset,
+        editable_required=editable_required,
+        allow_subsetting=False,
+    )
+    checks = {
+        "family": metadata.family,
+        "postscript_name": metadata.postscript_name,
+        "sha256": metadata.sha256,
+        "fs_type": metadata.fs_type,
+        "bytes": metadata.size_bytes,
+    }
+    for key, actual in checks.items():
+        if entry.get(key) != actual:
+            raise LicensedFontError("样稿字体 %s 的 %s 与清单不一致" % (asset_path.name, key))
+    return metadata, manifest, sha256_path(manifest_path)
+
+
 def import_licensed_font_pack(
     source_dir,
     license_document,

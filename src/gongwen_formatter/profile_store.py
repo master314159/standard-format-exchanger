@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 from .font_embedder import fonttools_available, inspect_font_file
-from .profile import load_builtin_profile, load_profile, profile_to_dict, validate_profile_dict
+from .profile import load_builtin_profile, load_builtin_profiles, load_profile, profile_to_dict, validate_profile_dict
 from .resources import user_data_root
 from .security import sha256_file
 from .template_importer import analyze_template, build_profile_from_template
@@ -22,7 +22,7 @@ class ProfileStore:
         self.fonts_dir.mkdir(parents=True, exist_ok=True)
 
     def list_profiles(self):
-        profiles = [load_builtin_profile()]
+        profiles = load_builtin_profiles()
         for path in sorted(self.profiles_dir.glob("*.json")):
             try:
                 profiles.append(load_profile(path))
@@ -41,8 +41,9 @@ class ProfileStore:
 
     def save_dict(self, data):
         validate_profile_dict(data)
-        if data.get("profile_id") in ("gbt9704_2012_body_v1", "gbt9704_2012_embedded_fonts_v2"):
-            raise ValueError("内置国标方案不能覆盖")
+        readonly_ids = {profile.profile_id for profile in load_builtin_profiles()}
+        if data.get("profile_id") in readonly_ids:
+            raise ValueError("内置只读方案不能覆盖")
         data["readonly"] = False
         safe_id = re.sub(r"[^A-Za-z0-9_.-]", "_", data["profile_id"])
         if not safe_id:
@@ -51,8 +52,8 @@ class ProfileStore:
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         return load_profile(path)
 
-    def clone_builtin(self, profile_id, name):
-        data = profile_to_dict(load_builtin_profile())
+    def clone_builtin(self, profile_id, name, source_profile=None):
+        data = profile_to_dict(source_profile or load_builtin_profile())
         data["profile_id"] = profile_id
         data["name"] = name
         data["profile_version"] = "1.0.0"

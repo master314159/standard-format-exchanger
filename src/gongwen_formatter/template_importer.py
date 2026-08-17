@@ -29,6 +29,7 @@ NS = {"w": W_NS, "r": R_NS, "pr": PKG_REL_NS}
 
 ROLE_NAMES = {
     ParagraphRole.TITLE: "公文标题",
+    ParagraphRole.SUBTITLE: "副标题",
     ParagraphRole.RECIPIENT: "主送机关",
     ParagraphRole.BODY: "正文",
     ParagraphRole.HEADING_1: "一级标题",
@@ -55,6 +56,7 @@ STYLE_TARGETS = {
 
 ROLE_FONT_KEYS = {
     ParagraphRole.TITLE: "title",
+    ParagraphRole.SUBTITLE: "kai",
     ParagraphRole.RECIPIENT: "body",
     ParagraphRole.BODY: "body",
     ParagraphRole.HEADING_1: "hei",
@@ -80,6 +82,8 @@ class SampleFormat:
     left_indent_chars: Optional[float] = None
     right_indent_chars: Optional[float] = None
     line_spacing_pt: Optional[float] = None
+    line_spacing_mode: str = ""
+    line_spacing_multiple: Optional[float] = None
     space_before_pt: Optional[float] = None
     space_after_pt: Optional[float] = None
     outline_level: Optional[int] = None
@@ -91,6 +95,10 @@ class SampleFormat:
             parts.append(self.font_family)
         if self.size_pt is not None:
             parts.append("%g 磅" % self.size_pt)
+        if self.line_spacing_mode == "exact" and self.line_spacing_pt is not None:
+            parts.append("固定行距 %g 磅" % self.line_spacing_pt)
+        elif self.line_spacing_multiple is not None:
+            parts.append("%g 倍行距" % self.line_spacing_multiple)
         if self.bold is True:
             parts.append("加粗")
         return "：".join((parts[0], "、".join(parts[1:]))) if len(parts) > 1 else parts[0]
@@ -293,6 +301,78 @@ def _parse_size_from_text(text):
     return None
 
 
+def _parse_alignment_from_text(text):
+    compact = re.sub(r"\s+", "", text)
+    if "居中" in compact or "居中对齐" in compact:
+        return "center"
+    if "两端对齐" in compact:
+        return "justify"
+    if "右对齐" in compact:
+        return "right"
+    if "左对齐" in compact:
+        return "left"
+    return ""
+
+
+def _parse_chars(value):
+    values = {
+        "零": 0.0,
+        "〇": 0.0,
+        "一": 1.0,
+        "二": 2.0,
+        "两": 2.0,
+        "三": 3.0,
+        "四": 4.0,
+    }
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return values.get(str(value))
+
+
+def _parse_first_line_from_text(text):
+    compact = re.sub(r"\s+", "", text)
+    if re.search(r"(?:首行)?无缩进|不缩进", compact):
+        return 0.0
+    match = re.search(r"首行缩进([0-9]+(?:\.[0-9]+)?|[零〇一二两三四])(?:个)?(?:字符|字)", compact)
+    return _parse_chars(match.group(1)) if match else None
+
+
+def _parse_line_spacing_from_text(text):
+    compact = re.sub(r"\s+", "", text)
+    multiple = re.search(r"([0-9]+(?:\.[0-9]+)?)倍行距", compact)
+    if multiple:
+        value = float(multiple.group(1))
+        if abs(value - 1.0) < 0.001:
+            return "single", None, 1.0
+        if abs(value - 1.5) < 0.001:
+            return "one_and_half", None, 1.5
+        if abs(value - 2.0) < 0.001:
+            return "double", None, 2.0
+        return "multiple", None, value
+    named = (
+        ("单倍行距", "single", 1.0),
+        ("一点五倍行距", "one_and_half", 1.5),
+        ("两倍行距", "double", 2.0),
+    )
+    for label, mode, value in named:
+        if label in compact:
+            return mode, None, value
+    exact = re.search(r"(?:行距[:：]?)?(?:固定值|固定行距)([0-9]+(?:\.[0-9]+)?)磅", compact)
+    if exact:
+        return "exact", float(exact.group(1)), None
+    return "", None, None
+
+
+def _parse_bold_from_text(text):
+    compact = re.sub(r"\s+", "", text)
+    if any(label in compact for label in ("不额外加粗", "不加粗", "无加粗", "非粗体")):
+        return False
+    if "加粗" in compact:
+        return True
+    return None
+
+
 def _infer_role(text):
     compact = re.sub(r"\s+", "", text)
     patterns = (
@@ -304,7 +384,8 @@ def _infer_role(text):
         (ParagraphRole.ATTACHMENT, r"附件(?:说明|格式)"),
         (ParagraphRole.SIGNATURE, r"(?:发文机关)?署名"),
         (ParagraphRole.DATE, r"(?:成文)?日期"),
-        (ParagraphRole.TITLE, r"(?:公文|文件|文章)?标题"),
+        (ParagraphRole.SUBTITLE, r"副标题"),
+        (ParagraphRole.TITLE, r"(?<!副)(?:公文|文件|文章)?标题"),
         (ParagraphRole.BODY, r"正文(?:内容|文字|格式|段落)?"),
     )
     for role, pattern in patterns:
@@ -313,20 +394,43 @@ def _infer_role(text):
     return None
 
 
+def _infer_roles(text):
+    compact = re.sub(r"\s+", "", text)
+    primary = _infer_role(text)
+    roles = [primary] if primary is not None else []
+    if "署名" in compact and ("时间" in compact or "日期" in compact):
+        if ParagraphRole.SIGNATURE not in roles:
+            roles.append(ParagraphRole.SIGNATURE)
+        if ParagraphRole.DATE not in roles:
+            roles.append(ParagraphRole.DATE)
+    return roles
+
+
 def _extract_sample(role, text, location, paragraph):
     run = _dominant_run(paragraph)
     resolved = [_rpr_values(rpr) for rpr in _paragraph_rpr_sources(paragraph, run)]
-    family = _first_resolved(resolved, 0) or _parse_font_from_text(text)
+    declared_family = _parse_font_from_text(text)
+    declared_size = _parse_size_from_text(text)
+    # The user-supplied sample's actually applied font remains authoritative;
+    # the wording is a fallback for paragraphs whose formatting is inherited
+    # only through an unresolved theme.
+    family = _first_resolved(resolved, 0) or declared_family
     size = _first_resolved(resolved, 1)
     if size is None:
-        size = _parse_size_from_text(text)
+        size = declared_size
     bold = _first_resolved(resolved, 2)
+    declared_bold = _parse_bold_from_text(text)
+    if declared_bold is not None:
+        bold = declared_bold
 
     alignment_value, _alignment_node = _ppr_value(paragraph, "jc")
     alignment_map = {"both": "justify", "distribute": "justify", "start": "left", "end": "right"}
     alignment = alignment_map.get(str(alignment_value), str(alignment_value or ""))
     if alignment not in ("left", "center", "right", "justify"):
         alignment = ""
+    declared_alignment = _parse_alignment_from_text(text)
+    if declared_alignment:
+        alignment = declared_alignment
 
     indent_value, indent_node = _ppr_value(paragraph, "ind")
     del indent_value
@@ -347,10 +451,14 @@ def _extract_sample(role, text, location, paragraph):
         left_points, right_points = _twips(left), _twips(right)
         left_chars = round(left_points / size, 2) if left_points is not None else None
         right_chars = round(right_points / size, 2) if right_points is not None else None
+    declared_first_line = _parse_first_line_from_text(text)
+    if declared_first_line is not None:
+        first_line_chars = declared_first_line
 
     spacing_value, spacing_node = _ppr_value(paragraph, "spacing")
     del spacing_value
-    line_spacing = before = after = None
+    line_spacing = line_spacing_multiple = before = after = None
+    line_spacing_mode = ""
     if spacing_node is not None:
         before = _twips(spacing_node.get(qn("w:before")))
         after = _twips(spacing_node.get(qn("w:after")))
@@ -359,11 +467,25 @@ def _extract_sample(role, text, location, paragraph):
         if line is not None:
             if rule in ("exact", "atLeast"):
                 line_spacing = _twips(line)
-            elif size:
+                line_spacing_mode = "exact"
+            elif rule == "auto":
                 try:
-                    line_spacing = round(float(line) / 240.0 * size, 2)
+                    line_spacing_multiple = round(float(line) / 240.0, 3)
+                    if abs(line_spacing_multiple - 1.0) < 0.001:
+                        line_spacing_mode = "single"
+                    elif abs(line_spacing_multiple - 1.5) < 0.001:
+                        line_spacing_mode = "one_and_half"
+                    elif abs(line_spacing_multiple - 2.0) < 0.001:
+                        line_spacing_mode = "double"
+                    else:
+                        line_spacing_mode = "multiple"
                 except ValueError:
                     pass
+    declared_spacing_mode, declared_spacing_pt, declared_spacing_multiple = _parse_line_spacing_from_text(text)
+    if declared_spacing_mode:
+        line_spacing_mode = declared_spacing_mode
+        line_spacing = declared_spacing_pt
+        line_spacing_multiple = declared_spacing_multiple
 
     outline_value, _outline_node = _ppr_value(paragraph, "outlineLvl")
     try:
@@ -377,6 +499,8 @@ def _extract_sample(role, text, location, paragraph):
     if size is not None:
         score += 3
     if any(word in text for word in ("字体", "字号", "号字", "磅")):
+        score += 2
+    if any(word in text for word in ("居中", "缩进", "行距", "加粗")):
         score += 2
     if len(text) <= 120:
         score += 1
@@ -392,6 +516,8 @@ def _extract_sample(role, text, location, paragraph):
         left_indent_chars=left_chars,
         right_indent_chars=right_chars,
         line_spacing_pt=line_spacing,
+        line_spacing_mode=line_spacing_mode,
+        line_spacing_multiple=line_spacing_multiple,
         space_before_pt=before,
         space_after_pt=after,
         outline_level=outline_level,
@@ -479,19 +605,64 @@ def analyze_template(source_path):
     document = Document(str(source_path))
     warnings = []
     samples = {}
-    for location, paragraph in _iter_paragraphs(document):
+    global_line_spacing = None
+    paragraphs = list(_iter_paragraphs(document))
+    previous_nonempty = None
+    for location, paragraph in paragraphs:
         text = paragraph.text.strip()
         if not text:
             continue
-        role = _infer_role(text)
-        if role is None:
+        roles = _infer_roles(text)
+        sample_paragraph = paragraph
+        sample_location = location
+        sample_text = text
+        # A common unit template places an already-formatted title on one
+        # line and its declaration "(方正小标宋，二号，居中)" on the next.
+        # Pair those two lines instead of accidentally treating "副标题" as
+        # the document title.
+        if (
+            not roles
+            and previous_nonempty is not None
+            and "小标宋" in text
+            and _parse_size_from_text(text) is not None
+            and _parse_alignment_from_text(text) == "center"
+        ):
+            roles = [ParagraphRole.TITLE]
+            previous_location, previous_paragraph = previous_nonempty
+            sample_paragraph = previous_paragraph
+            sample_location = "%s（格式说明：%s）" % (previous_location, location)
+            sample_text = "%s %s" % (previous_paragraph.text.strip(), text)
+        if not roles:
+            compact = re.sub(r"\s+", "", text)
+            spacing = _parse_line_spacing_from_text(text)
+            if compact.startswith(("行距", "段落行距")) and spacing[0]:
+                global_line_spacing = spacing
+            previous_nonempty = (location, paragraph)
             continue
-        sample = _extract_sample(role, text, location, paragraph)
-        current = samples.get(role)
-        if current is None or sample.score > current.score:
-            samples[role] = sample
+        for role in roles:
+            sample = _extract_sample(role, sample_text, sample_location, sample_paragraph)
+            current = samples.get(role)
+            if current is None or sample.score > current.score:
+                samples[role] = sample
+        previous_nonempty = (location, paragraph)
     if not samples:
         raise ValueError("样稿中未识别到“公文标题、正文、一级标题”等格式说明文字")
+    if global_line_spacing is not None:
+        mode, exact_pt, multiple = global_line_spacing
+        for role in (
+            ParagraphRole.SUBTITLE,
+            ParagraphRole.BODY,
+            ParagraphRole.HEADING_1,
+            ParagraphRole.HEADING_2,
+            ParagraphRole.HEADING_3,
+            ParagraphRole.HEADING_4,
+        ):
+            sample = samples.get(role)
+            if sample is None or sample.line_spacing_mode:
+                continue
+            sample.line_spacing_mode = mode
+            sample.line_spacing_pt = exact_pt
+            sample.line_spacing_multiple = multiple
     embedded = _embedded_fonts(source_path, warnings)
     if not embedded:
         warnings.append("已读取样稿段落实际应用的目标字体；该 DOCX 包内未嵌入字体数据，程序将继续严格查找同一字体文件")
@@ -633,6 +804,11 @@ def _apply_sample_to_style(style, sample):
         style["right_indent_chars"] = round(float(sample.right_indent_chars), 2)
     if sample.line_spacing_pt is not None and sample.line_spacing_pt >= 8:
         style["line_spacing_pt"] = round(float(sample.line_spacing_pt), 2)
+        style["line_spacing_mode"] = "exact"
+        style["line_spacing_multiple"] = 1.0
+    elif sample.line_spacing_mode and sample.line_spacing_multiple is not None:
+        style["line_spacing_mode"] = sample.line_spacing_mode
+        style["line_spacing_multiple"] = round(float(sample.line_spacing_multiple), 3)
     if sample.space_before_pt is not None:
         style["space_before_pt"] = round(float(sample.space_before_pt), 2)
     if sample.space_after_pt is not None:
@@ -711,6 +887,15 @@ def build_profile_from_template(analysis, base_profile, profile_id, name, fonts_
 
     for role, sample in analysis.samples.items():
         targets = STYLE_TARGETS.get(role, (role,))
+        if role == ParagraphRole.BODY:
+            # Body is a useful fallback for related official-document roles,
+            # but an explicit sample for signature/date/recipient must win
+            # regardless of the paragraph order in the source template.
+            targets = tuple(
+                target_role
+                for target_role in targets
+                if target_role == ParagraphRole.BODY or target_role not in analysis.samples
+            )
         for target_role in targets:
             style = data["styles"].get(target_role.value)
             if style is not None:
@@ -771,6 +956,9 @@ def build_profile_from_template(analysis, base_profile, profile_id, name, fonts_
             "applied_font": applied_family,
             "font_source": font_source,
             "size_pt": sample.size_pt,
+            "line_spacing_mode": sample.line_spacing_mode,
+            "line_spacing_pt": sample.line_spacing_pt,
+            "line_spacing_multiple": sample.line_spacing_multiple,
         }
 
     data["template_source"] = {

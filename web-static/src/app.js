@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var state = { items: [], results: [], busy: false, template: null };
+  var state = { items: [], results: [], busy: false, template: null, profileId: "network_college" };
   var types = ["自动识别", "通知", "请示", "报告", "函", "纪要", "通用材料"];
   var $ = function (id) { return document.getElementById(id); };
   var dropZone = $("dropZone"), fileInput = $("fileInput"), chooseButton = $("chooseButton");
@@ -9,12 +9,102 @@
   var resultsCard = $("resultsCard"), resultsBox = $("results"), downloadAllButton = $("downloadAllButton");
   var templateInput = $("templateInput"), templateButton = $("templateButton");
   var templateStatus = $("templateStatus"), templateClearButton = $("templateClearButton");
+  var profileSelect = $("profileSelect"), profileDescription = $("profileDescription");
+  var personalNote = $("personalNote"), personalNoteText = $("personalNoteText");
+  var adminBackdrop = $("adminBackdrop"), adminPassword = $("adminPassword"), adminNoteInput = $("adminNoteInput");
+  var adminStatus = $("adminStatus"), adminCancelButton = $("adminCancelButton"), adminSaveButton = $("adminSaveButton");
+  var DEFAULT_PERSONAL_NOTE = "欢迎大家悄悄的用，请勿转发和传播，感谢反馈bug及优化建议";
+  var ADMIN_PASSWORD_SHA256 = "b7d6086019f8f79dbcb61a9022f79d7b9dd940e3d8150627929a3ecb3a786d69";
+
+  function setPersonalNote(value) {
+    var text = String(value || "").replace(/^\s+|\s+$/g, "") || DEFAULT_PERSONAL_NOTE;
+    if (text.length > 200) text = DEFAULT_PERSONAL_NOTE;
+    if (personalNoteText) personalNoteText.textContent = text;
+    return text;
+  }
+
+  function loadPersonalNote() {
+    var value = DEFAULT_PERSONAL_NOTE;
+    try { value = localStorage.getItem("gongwen-personal-note-v1") || value; } catch (_error) {}
+    return setPersonalNote(value);
+  }
+
+  function openAdminSettings() {
+    if (!adminBackdrop) return;
+    if (adminPassword) adminPassword.value = "";
+    if (adminNoteInput) adminNoteInput.value = personalNoteText ? personalNoteText.textContent : DEFAULT_PERSONAL_NOTE;
+    if (adminStatus) { adminStatus.className = "admin-status"; adminStatus.textContent = ""; }
+    adminBackdrop.hidden = false;
+    if (adminPassword) adminPassword.focus();
+  }
+
+  function closeAdminSettings() {
+    if (adminBackdrop) adminBackdrop.hidden = true;
+  }
+
+  function asciiBuffer(value) {
+    var bytes = new Uint8Array(value.length);
+    for (var index = 0; index < value.length; index += 1) {
+      var code = value.charCodeAt(index);
+      if (code > 127) return null;
+      bytes[index] = code;
+    }
+    return bytes.buffer;
+  }
+
+  async function saveAdminNote() {
+    var password = adminPassword ? adminPassword.value : "";
+    var buffer = asciiBuffer(password);
+    if (!buffer || !window.GongwenEngine || !window.GongwenEngine._test) {
+      adminStatus.className = "admin-status error";
+      adminStatus.textContent = "无法验证管理员密码。";
+      return;
+    }
+    var digest = await window.GongwenEngine._test.sha256(buffer);
+    if (digest !== ADMIN_PASSWORD_SHA256) {
+      adminStatus.className = "admin-status error";
+      adminStatus.textContent = "管理员密码不正确。";
+      if (adminPassword) { adminPassword.select(); adminPassword.focus(); }
+      return;
+    }
+    var value = String(adminNoteInput ? adminNoteInput.value : "").replace(/^\s+|\s+$/g, "") || DEFAULT_PERSONAL_NOTE;
+    if (value.length > 200) {
+      adminStatus.className = "admin-status error";
+      adminStatus.textContent = "悬停文字不能超过 200 个字符。";
+      return;
+    }
+    setPersonalNote(value);
+    try {
+      localStorage.setItem("gongwen-personal-note-v1", value);
+    } catch (_error) {
+      adminStatus.className = "admin-status error";
+      adminStatus.textContent = "浏览器禁止本地保存，本次修改只在当前页面有效。";
+      return;
+    }
+    closeAdminSettings();
+  }
+
+  function selectedProfileName() {
+    if (!profileSelect || profileSelect.selectedIndex < 0) return "网络学院文本材料格式规范";
+    return profileSelect.options[profileSelect.selectedIndex].text;
+  }
+
+  function updateProfileDescription() {
+    if (!profileDescription) return;
+    var descriptions = {
+      network_college: "按网络学院规范设置常规页边距、固定30磅行距，正文和四级标题均首行缩进2字符。",
+      gbt9704: "按 GB/T 9704-2012 设置公文页面、字体、字号、表格与四级大纲。",
+      academic: "采用常用论文页边距、宋体类正文和黑体类分级标题，并保留安全保护规则。",
+      legal: "采用常用法律文书页边距、宋体类正文及黑体类一二级标题。"
+    };
+    profileDescription.textContent = descriptions[state.profileId] || descriptions.network_college;
+  }
 
   function updateTemplateStatus() {
     if (!templateStatus) return;
     if (!state.template) {
       templateStatus.className = "status-line pending";
-      templateStatus.textContent = "当前使用内置国标方案";
+      templateStatus.textContent = "当前使用：" + selectedProfileName();
       if (templateClearButton) templateClearButton.hidden = true;
       return;
     }
@@ -162,7 +252,7 @@
       try {
         var result = await window.GongwenEngine.process(item.inspection, item.overrideType && item.overrideType !== "自动识别" ? item.overrideType : "", state.template, function (percent, text) {
           item.progress = percent; item.progressText = text; renderQueue();
-        });
+        }, state.profileId);
         state.results.push(result);
       } catch (error) {
         state.results.push({ sourceName: item.file.name, error: error && error.message ? error.message : String(error) });
@@ -206,6 +296,22 @@
     templateInput.addEventListener("change", function () { if (templateInput.files && templateInput.files[0]) loadTemplate(templateInput.files[0]); });
   }
   if (templateClearButton) templateClearButton.addEventListener("click", function () { state.template = null; saveTemplateLocally(); updateTemplateStatus(); });
+  if (profileSelect) profileSelect.addEventListener("change", function () {
+    state.profileId = profileSelect.value || "network_college";
+    try { localStorage.setItem("gongwen-builtin-profile-v2", state.profileId); } catch (_error) {}
+    updateProfileDescription();
+    updateTemplateStatus();
+  });
+  if (personalNote) {
+    personalNote.addEventListener("click", openAdminSettings);
+    personalNote.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openAdminSettings(); }
+    });
+  }
+  if (adminCancelButton) adminCancelButton.addEventListener("click", closeAdminSettings);
+  if (adminSaveButton) adminSaveButton.addEventListener("click", saveAdminNote);
+  if (adminBackdrop) adminBackdrop.addEventListener("click", function (event) { if (event.target === adminBackdrop) closeAdminSettings(); });
+  loadPersonalNote();
   if (!window.GongwenEngine) {
     fontStatus.className = "status-line error";
     fontStatus.textContent = "处理引擎未能加载，请改用兼容版单文件页面";
@@ -214,7 +320,13 @@
     try {
       var savedTemplate = localStorage.getItem("gongwen-standard-template-v1");
       if (savedTemplate) state.template = JSON.parse(savedTemplate);
+      var savedProfile = localStorage.getItem("gongwen-builtin-profile-v2");
+      if (savedProfile && profileSelect && profileSelect.querySelector("option[value='" + savedProfile + "']")) {
+        state.profileId = savedProfile;
+        profileSelect.value = savedProfile;
+      }
     } catch (_error) { state.template = null; }
+    updateProfileDescription();
     updateTemplateStatus();
     updateFontStatus(); renderQueue();
     var compatibility = $("compatibilityStatus");

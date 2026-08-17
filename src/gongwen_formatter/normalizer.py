@@ -7,6 +7,7 @@ PROTECTED_TOKEN_RE = re.compile(
     r"https?://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Za-z]:\\\S+|\\\\\S+|\b\d+\.\d+\b|\b[A-Za-z]+[-_/A-Za-z0-9.]*\b"
 )
 NUMERIC_DATE_RE = re.compile(r"^(\d{4})\s*(?:年|[./-])\s*(\d{1,2})\s*(?:月|[./-])\s*(\d{1,2})\s*日?$")
+DECIMAL_PREFIX_RE = re.compile(r"^(\d{1,3}(?:\.\d{1,3}){1,3})(?:[.．、]|\s+|(?=[^\d.]))\s*")
 
 
 def is_cjk(char):
@@ -44,15 +45,58 @@ def normalize_chinese_punctuation(text):
 
 
 def normalize_heading_prefix(text, role):
+    if role in (
+        ParagraphRole.TITLE,
+        ParagraphRole.SUBTITLE,
+        ParagraphRole.HEADING_1,
+        ParagraphRole.HEADING_2,
+        ParagraphRole.HEADING_3,
+        ParagraphRole.HEADING_4,
+    ):
+        text = re.sub(r"^\s*#{1,4}[ \t]+", "", text, count=1)
     if role == ParagraphRole.HEADING_1:
-        return re.sub(r"^([一二三四五六七八九十百]+)[.．]\s*", r"\1、", text, count=1)
+        numeric = re.match(r"^(\d{1,3})(?:[、.．]|\s+)\s*", text)
+        if numeric:
+            return _chinese_number(int(numeric.group(1))) + "、" + text[numeric.end() :]
+        return re.sub(r"^([一二三四五六七八九十百]+)[.．、]\s*", r"\1、", text, count=1)
     if role == ParagraphRole.HEADING_2:
+        decimal = DECIMAL_PREFIX_RE.match(text)
+        if decimal:
+            ordinal = int(decimal.group(1).split(".")[-1])
+            return "（%s）%s" % (_chinese_number(ordinal), text[decimal.end() :])
         return re.sub(r"^[（(]([一二三四五六七八九十百]+)[）)]\s*", r"（\1）", text, count=1)
     if role == ParagraphRole.HEADING_3:
-        return re.sub(r"^(\d{1,3})[、．]\s*", r"\1.", text, count=1)
+        decimal = DECIMAL_PREFIX_RE.match(text)
+        if decimal:
+            ordinal = int(decimal.group(1).split(".")[-1])
+            return "%d.%s" % (ordinal, text[decimal.end() :])
+        return re.sub(r"^(\d{1,3})[.、．]\s*", r"\1.", text, count=1)
     if role == ParagraphRole.HEADING_4:
+        decimal = DECIMAL_PREFIX_RE.match(text)
+        if decimal:
+            ordinal = int(decimal.group(1).split(".")[-1])
+            return "（%d）%s" % (ordinal, text[decimal.end() :])
         return re.sub(r"^[（(](\d{1,3})[）)]\s*", r"（\1）", text, count=1)
     return text
+
+
+def _chinese_number(value):
+    value = int(value)
+    digits = "零一二三四五六七八九"
+    if value < 10:
+        return digits[value]
+    if value < 100:
+        tens, ones = divmod(value, 10)
+        prefix = "" if tens == 1 else digits[tens]
+        return prefix + "十" + (digits[ones] if ones else "")
+    if value < 1000:
+        hundreds, remainder = divmod(value, 100)
+        if not remainder:
+            return digits[hundreds] + "百"
+        if remainder < 10:
+            return digits[hundreds] + "百零" + digits[remainder]
+        return digits[hundreds] + "百" + _chinese_number(remainder)
+    return str(value)
 
 
 def normalize_date(text):
@@ -65,11 +109,27 @@ def normalize_date(text):
 
 def normalize_text(text, role, rules):
     normalized = text
+    if role in (
+        ParagraphRole.TITLE,
+        ParagraphRole.SUBTITLE,
+        ParagraphRole.RECIPIENT,
+        ParagraphRole.BODY,
+        ParagraphRole.HEADING_1,
+        ParagraphRole.HEADING_2,
+        ParagraphRole.HEADING_3,
+        ParagraphRole.HEADING_4,
+        ParagraphRole.ATTACHMENT,
+        ParagraphRole.SIGNATURE,
+        ParagraphRole.DATE,
+    ):
+        # Tabs/full-width spaces used as visual indentation would stack with
+        # the paragraph's real first-line indent after formatting.
+        normalized = re.sub(r"^[ \t\u3000]+", "", normalized)
     if rules.heading_punctuation:
         normalized = normalize_heading_prefix(normalized, role)
     if rules.dates and role == ParagraphRole.DATE:
         normalized = normalize_date(normalized)
-    if rules.chinese_punctuation and role not in (ParagraphRole.TITLE, ParagraphRole.DATE):
+    if rules.chinese_punctuation and role not in (ParagraphRole.TITLE, ParagraphRole.SUBTITLE, ParagraphRole.DATE):
         normalized = normalize_chinese_punctuation(normalized)
     return normalized
 

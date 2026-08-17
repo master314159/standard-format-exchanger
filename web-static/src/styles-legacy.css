@@ -12,4 +12,9 @@
 .warn { color: #a15c07; }
 .template-actions { margin-top: 10px; }
 .template-actions button { margin-right: 5px; margin-bottom: 5px; }
+.admin-backdrop { position: fixed; z-index: 100; top: 0; right: 0; bottom: 0; left: 0; padding-top: 8%; text-align: center; background: #6f7783; }
+.admin-backdrop[hidden] { display: none !important; }
+.admin-dialog { display: inline-block; width: 460px; max-width: 86%; padding: 24px; background: #fff; text-align: left; }
+.admin-dialog input, .admin-dialog textarea { box-sizing: border-box; width: 100%; padding: 9px; }
+.admin-actions { margin-top: 12px; text-align: right; }
 @media screen and (max-width: 760px) { .drop-zone, .side-panel { float: none; width: 100%; margin-bottom: 16px; } }

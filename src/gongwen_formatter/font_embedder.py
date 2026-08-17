@@ -12,7 +12,11 @@ from typing import Dict, List
 
 from lxml import etree
 
-from .licensed_fonts import inspect_font_metadata, validate_manifest_font
+from .licensed_fonts import (
+    inspect_font_metadata,
+    validate_manifest_font,
+    validate_template_manifest_font,
+)
 from .models import Finding, Severity
 from .resources import asset_path, licensed_font_pack_root, user_data_root
 from .security import parse_xml_safely
@@ -114,6 +118,11 @@ def _registry_font_names():
     return names
 
 
+def installed_font_families():
+    """Return Windows font-family names for concise UI availability labels."""
+    return _registry_font_names()
+
+
 def resolve_installed_font(candidates, installed_families=None):
     installed = _registry_font_names() if installed_families is None else set(installed_families)
     installed_keys = {_font_name_key(name) for name in installed}
@@ -149,7 +158,13 @@ def prepare_font_plan(profile, installed_families=None):
                 if rule.licensed:
                     metadata, _manifest, manifest_sha256 = validate_manifest_font(
                         font_path,
-                        role,
+                        rule.licensed_role or role,
+                        editable_required=rule.editable_required,
+                        expected_charset=rule.expected_charset,
+                    )
+                elif str(rule.asset).replace("\\", "/").startswith("licensed/template-fonts/"):
+                    metadata, _manifest, manifest_sha256 = validate_template_manifest_font(
+                        font_path,
                         editable_required=rule.editable_required,
                         expected_charset=rule.expected_charset,
                     )
@@ -160,7 +175,12 @@ def prepare_font_plan(profile, installed_families=None):
                         editable_required=rule.editable_required,
                         allow_subsetting=False,
                     )
-                family = rule.family if rule.licensed and rule.family else metadata.family
+                # Keep the exact display family requested by the scheme while
+                # retaining metadata.family as the internal alias in
+                # fontTable.xml.  This is required for 仿宋_GB2312: the TTF
+                # internally reports FangSong_GB2312, but Word/WPS should show
+                # the Chinese target name used by the unit standard.
+                family = rule.family or metadata.family
                 should_embed = True
                 source = "licensed_full" if rule.licensed else "embedded_full"
                 codepoints = metadata.codepoints

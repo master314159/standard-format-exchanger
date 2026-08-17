@@ -7,7 +7,7 @@ param(
     [string]$LicenseDocument = "",
     [string]$TemplateFontDir = "",
     [switch]$IncludeCompatibilityLauncher,
-    [string]$ReleaseVersion = "1.4.0",
+    [string]$ReleaseVersion = "1.6.12",
     [int]$MaxPackageMB = 80
 )
 
@@ -23,6 +23,8 @@ $Wheelhouse = Join-Path $BuildRoot "wheelhouse"
 $FontsRoot = Join-Path $ProjectRoot "src\gongwen_formatter\assets\fonts"
 $LicensedStage = Join-Path $BuildRoot "licensed-fonts"
 $DistRoot = Join-Path $ProjectRoot "dist"
+$BaseAppName = ([char]0x516c)+([char]0x6587)+([char]0x683c)+([char]0x5f0f)+([char]0x6574)+([char]0x7406)+([char]0x5668)
+$AppName = "$BaseAppName-v$ReleaseVersion"
 
 New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
 
@@ -49,12 +51,35 @@ if (-not (Test-Path -LiteralPath $PythonExe)) {
     }
 }
 
-if (-not (Test-Path -LiteralPath $VenvPython)) {
+$VenvUsable = $false
+if (Test-Path -LiteralPath $VenvPython) {
+    try {
+        & $VenvPython -c "import sys; print(sys.executable)" *> $null
+        $VenvUsable = ($LASTEXITCODE -eq 0)
+    } catch {
+        $VenvUsable = $false
+    }
+}
+if (-not $VenvUsable) {
+    # Python virtual environments contain an absolute base-runtime path and
+    # become unusable when the portable source tree is moved to another drive.
+    $ResolvedBuildRootForVenv = [System.IO.Path]::GetFullPath($BuildRoot).TrimEnd('\') + '\'
+    $ResolvedVenvRoot = [System.IO.Path]::GetFullPath($VenvRoot)
+    if (-not $ResolvedVenvRoot.StartsWith($ResolvedBuildRootForVenv, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to recreate a virtual environment outside the build directory."
+    }
+    if (Test-Path -LiteralPath $VenvRoot) {
+        Remove-Item -LiteralPath $VenvRoot -Recurse -Force
+    }
     & $PythonExe -m venv $VenvRoot
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $VenvPython)) {
+        throw "Failed to recreate the Python 3.8 build environment."
+    }
 }
 
 $RequiredWheels = @(
     (Join-Path $Wheelhouse "python_docx-1.1.2-py3-none-any.whl"),
+    (Join-Path $Wheelhouse "pywin32-306-cp38-cp38-win_amd64.whl"),
     (Join-Path $Wheelhouse "importlib_metadata-8.5.0-py3-none-any.whl"),
     (Join-Path $Wheelhouse "zipp-3.20.2-py3-none-any.whl")
 )
@@ -162,23 +187,29 @@ if (-not $SkipTests) {
     }
 }
 
-if (Test-Path -LiteralPath $DistRoot) {
-    Remove-Item -LiteralPath $DistRoot -Recurse -Force
+New-Item -ItemType Directory -Force -Path $DistRoot | Out-Null
+# Keep older versioned builds side by side.  Deleting the entire dist folder
+# fails when a user is still running an earlier release and also defeats the
+# purpose of versioned portable packages.
+$TargetPortableRoot = Join-Path $DistRoot $AppName
+if (Test-Path -LiteralPath $TargetPortableRoot) {
+    Remove-Item -LiteralPath $TargetPortableRoot -Recurse -Force
 }
 if ($PrivateBuild) {
     $env:GONGWEN_COMPACT_PRIVATE_BUILD = "1"
 } else {
     $env:GONGWEN_COMPACT_PRIVATE_BUILD = "0"
 }
+$env:GONGWEN_APP_NAME = $AppName
 $PyInstaller = Join-Path $VenvRoot "Scripts\pyinstaller.exe"
 & $PyInstaller --noconfirm --clean (Join-Path $ProjectRoot "GongwenFormatter.spec") --distpath $DistRoot --workpath (Join-Path $BuildRoot "pyinstaller-work")
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build failed."
 }
 
-$AppName = ([char]0x516c)+([char]0x6587)+([char]0x683c)+([char]0x5f0f)+([char]0x6574)+([char]0x7406)+([char]0x5668)
 $LicenseName = ([char]0x5b57)+([char]0x4f53)+([char]0x8bb8)+([char]0x53ef)+([char]0x8bc1)
 $UsageName = ([char]0x4f7f)+([char]0x7528)+([char]0x8bf4)+([char]0x660e)+".md"
+$FeatureListName = ([char]0x529f)+([char]0x80fd)+([char]0x6e05)+([char]0x5355)+"-v$ReleaseVersion.md"
 $PortableGuideName = ([char]0x4fbf)+([char]0x643a)+([char]0x7248)+([char]0x4f7f)+([char]0x7528)+([char]0x8bf4)+([char]0x660e)+".txt"
 $HashManifestName = ([char]0x6587)+([char]0x4ef6)+([char]0x6821)+([char]0x9a8c)+([char]0x6e05)+([char]0x5355)+".json"
 $CompatibilityLauncherName = ([char]0x517c)+([char]0x5bb9)+([char]0x542f)+([char]0x52a8)+([char]0x5668)+".cmd"
@@ -186,7 +217,9 @@ $PortableRoot = Join-Path $DistRoot $AppName
 $LicenseRoot = Join-Path $PortableRoot $LicenseName
 New-Item -ItemType Directory -Force -Path $LicenseRoot | Out-Null
 Get-ChildItem -LiteralPath $FontsRoot -Filter "LICENSE-*.txt" | Copy-Item -Destination $LicenseRoot -Force
+Copy-Item -LiteralPath (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.md") -Destination (Join-Path $LicenseRoot "THIRD_PARTY_NOTICES.md") -Force
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "README.md") -Destination (Join-Path $PortableRoot $UsageName) -Force
+Copy-Item -LiteralPath (Join-Path $ProjectRoot $FeatureListName) -Destination (Join-Path $PortableRoot $FeatureListName) -Force
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "assets\portable-guide.txt") -Destination (Join-Path $PortableRoot $PortableGuideName) -Force
 Copy-Item -LiteralPath (Join-Path $ProjectRoot "RELEASE_CHECKLIST.md") -Destination (Join-Path $PortableRoot "RELEASE_CHECKLIST.md") -Force
 if ($PrivateBuild) {
@@ -209,7 +242,7 @@ if ($IncludeCompatibilityLauncher) {
     }
     $RuntimeSitePackages = Join-Path $RuntimeRoot "Lib\site-packages"
     & (Join-Path $RuntimeRoot "python.exe") -m pip install --disable-pip-version-check --no-index --find-links $Wheelhouse --target $RuntimeSitePackages `
-        "python-docx==1.1.2" "lxml==5.3.2" "fonttools==4.57.0" "tkinterdnd2==0.4.2" `
+        "python-docx==1.1.2" "lxml==5.3.2" "fonttools==4.57.0" "tkinterdnd2==0.4.2" "pywin32==306" `
         "typing-extensions==4.13.2" "importlib-metadata==8.5.0" "zipp==3.20.2"
     if ($LASTEXITCODE -ne 0) { throw "Portable compatibility runtime assembly failed." }
     $Launcher = @'

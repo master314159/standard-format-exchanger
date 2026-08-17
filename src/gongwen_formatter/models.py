@@ -21,6 +21,7 @@ class DocumentType(str, Enum):
 
 class ParagraphRole(str, Enum):
     TITLE = "title"
+    SUBTITLE = "subtitle"
     RECIPIENT = "recipient"
     BODY = "body"
     HEADING_1 = "heading_1"
@@ -117,4 +118,3 @@ class SecurityInspection:
     has_embedded_objects: bool = False
     has_anchored_drawings: bool = False
     feature_counts: Dict[str, int] = field(default_factory=dict)
-

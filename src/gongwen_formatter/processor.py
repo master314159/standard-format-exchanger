@@ -7,6 +7,7 @@ from pathlib import Path
 from .analyzer import analyze_document, apply_document_type_override
 from .font_embedder import embed_fonts, prepare_font_plan
 from .formatter import format_document
+from .legacy_converter import LegacyConversionError, convert_legacy_to_docx, is_legacy_document
 from .metadata import scrub_metadata
 from .models import DocumentType, Finding, ProcessingResult, Severity
 from .report import write_batch_report, write_document_report
@@ -46,6 +47,38 @@ def _failure_result(source_path, source_hash, code, message, doc_type=DocumentTy
     )
 
 
+def analyze_input_document(source_path):
+    """Analyze DOCX directly or a read-only WPS/Word conversion of DOC/WPS."""
+    source_path = Path(source_path).resolve()
+    converted = None
+    try:
+        working_path = source_path
+        if is_legacy_document(source_path):
+            conversion = convert_legacy_to_docx(source_path)
+            converted = conversion.path
+            working_path = converted
+        inspection = inspect_docx(working_path)
+        analysis = analyze_document(working_path, inspection)
+        analysis.source_path = source_path
+        if converted is not None:
+            analysis.findings.insert(
+                0,
+                Finding(
+                    Severity.INFO,
+                    "legacy_preview_converted",
+                    "已通过本机 WPS/Word 只读转换后进行结构分析；最终输出将统一为 DOCX",
+                    applied=False,
+                ),
+            )
+        return analysis
+    finally:
+        if converted and converted.exists():
+            try:
+                converted.unlink()
+            except OSError:
+                pass
+
+
 def process_file(source_path, profile, stamp=None, document_type_override=None, clean_metadata=False, cached_analysis=None):
     source_path = Path(source_path).resolve()
     stamp = stamp or batch_timestamp()
@@ -53,22 +86,43 @@ def process_file(source_path, profile, stamp=None, document_type_override=None, 
     report_path = unique_output_path(target_dir, source_path.stem + "_检查报告", ".html")
     source_hash = ""
     temporary = None
+    converted = None
+    conversion_finding = None
     analysis = cached_analysis
     try:
-        inspection = inspect_docx(source_path)
-        source_hash = inspection.source_sha256
+        source_hash = sha256_file(source_path)
+        working_path = source_path
+        if is_legacy_document(source_path):
+            conversion = convert_legacy_to_docx(source_path)
+            converted = conversion.path
+            working_path = converted
+            conversion_finding = Finding(
+                Severity.INFO,
+                "legacy_document_converted",
+                "已通过本机 %s 安全只读转换 %s；宏自动化已禁用，最终统一输出 DOCX"
+                % (conversion.provider, source_path.suffix.lower()),
+                old_value=source_path.suffix.lower(),
+                new_value=".docx",
+                applied=True,
+            )
+        inspection = inspect_docx(working_path)
+        if not converted:
+            source_hash = inspection.source_sha256
         if analysis is None:
-            analysis = analyze_document(source_path, inspection)
+            analysis = analyze_document(working_path, inspection)
         else:
             # Cached UI analysis is supplemented by current security findings through a fresh pass.
-            analysis = analyze_document(source_path, inspection)
+            analysis = analyze_document(working_path, inspection)
+        analysis.source_path = source_path
         apply_document_type_override(analysis, document_type_override)
         font_plan = prepare_font_plan(profile)
         output_path = unique_output_path(target_dir, source_path.stem + "_已规范", ".docx")
         fd, temporary = tempfile.mkstemp(prefix=".gongwen-", suffix=".docx", dir=str(target_dir))
         os.close(fd)
 
-        findings = format_document(source_path, temporary, analysis, profile, font_plan, inspection)
+        findings = format_document(working_path, temporary, analysis, profile, font_plan, inspection)
+        if conversion_finding is not None:
+            findings.insert(0, conversion_finding)
         template_source = getattr(profile, "template_source", {}) or {}
         if template_source:
             findings.insert(
@@ -112,11 +166,18 @@ def process_file(source_path, profile, stamp=None, document_type_override=None, 
         return result
     except DocumentSecurityError as exc:
         result = _failure_result(source_path, source_hash, exc.code, str(exc), findings=analysis.findings if analysis else None)
+    except LegacyConversionError as exc:
+        result = _failure_result(source_path, source_hash, "legacy_conversion_failed", str(exc), findings=analysis.findings if analysis else None)
     except Exception as exc:
         result = _failure_result(source_path, source_hash, "processing_failed", str(exc), findings=analysis.findings if analysis else None)
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
+        if converted and converted.exists():
+            try:
+                converted.unlink()
+            except OSError:
+                pass
 
     result.report_path = report_path
     write_document_report(report_path, result, profile.name, analysis.protected_features if analysis else [])
